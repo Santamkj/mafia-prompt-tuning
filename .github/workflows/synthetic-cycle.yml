@@ -2,6 +2,14 @@ name: Synthetic tuning cycle
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: GitHub-hosted standard runner
+        type: choice
+        default: ubuntu-slim
+        options:
+          - ubuntu-slim
+          - macos-15
 
 permissions:
   contents: read
@@ -12,7 +20,7 @@ concurrency:
 
 jobs:
   synthetic:
-    runs-on: ubuntu-slim
+    runs-on: ${{ inputs.runner == 'macos-15' && 'macos-15' || 'ubuntu-slim' }}
     timeout-minutes: 5
     steps:
       - name: Check out trusted default branch
