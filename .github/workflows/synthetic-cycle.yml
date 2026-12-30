@@ -1,0 +1,37 @@
+name: Synthetic tuning cycle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synthetic-tuning
+  cancel-in-progress: false
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out trusted default branch
+        if: github.ref == 'refs/heads/main'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reject non-main dispatch
+        if: github.ref != 'refs/heads/main'
+        run: exit 1
+      - name: Test quotas and candidate guard
+        run: python3 -m unittest discover -s tests -v
+      - name: Run one synthetic cycle
+        run: |
+          python3 -m tuning --fixture fixtures/logs.json --baseline fixtures/defaults.ko.json --language ko --out "$RUNNER_TEMP/tuning-cycle"
+          {
+            printf '### 검증 결과\n\n```json\n'
+            cat "$RUNNER_TEMP/tuning-cycle/report.json"
+            printf '```\n\n### 합성 프롬프트 수정 후보\n\n```json\n'
+            cat "$RUNNER_TEMP/tuning-cycle/candidate.json"
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"

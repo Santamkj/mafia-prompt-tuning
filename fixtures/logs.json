@@ -1,0 +1,72 @@
+{
+  "synthetic": true,
+  "games": [
+    {
+      "id": "fixture-01",
+      "language": "ko",
+      "events": [
+        {
+          "seq": 1,
+          "kind": "vote_recorded",
+          "day": 1,
+          "actor": "p1",
+          "target": "abstain"
+        },
+        {
+          "seq": 2,
+          "kind": "own_vote_claim",
+          "day": 1,
+          "actor": "p1",
+          "target": "p2"
+        }
+      ]
+    },
+    {
+      "id": "fixture-02",
+      "language": "ko",
+      "events": [
+        {
+          "seq": 1,
+          "kind": "vote_recorded",
+          "day": 1,
+          "actor": "p3",
+          "target": "p4"
+        },
+        {
+          "seq": 2,
+          "kind": "own_vote_claim",
+          "day": 1,
+          "actor": "p3",
+          "target": "p5"
+        }
+      ]
+    },
+    {
+      "id": "fixture-03",
+      "language": "ko",
+      "events": [
+        {
+          "seq": 1,
+          "kind": "own_vote_claim",
+          "day": 2,
+          "actor": "p1",
+          "target": "p2"
+        },
+        {
+          "seq": 2,
+          "kind": "vote_recorded",
+          "day": 2,
+          "actor": "p1",
+          "target": "p3"
+        },
+        {
+          "seq": 3,
+          "kind": "own_vote_claim",
+          "day": 2,
+          "actor": "p1",
+          "target": "p3"
+        }
+      ]
+    }
+  ]
+}

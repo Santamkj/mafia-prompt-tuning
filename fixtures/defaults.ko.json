@@ -1,0 +1,5 @@
+{
+  "language": "ko",
+  "dialogue_instructions": "마을 상황과 자신의 성격을 고려해 대화한다.",
+  "protected_rules": "허용된 정보만 사용한다."
+}
