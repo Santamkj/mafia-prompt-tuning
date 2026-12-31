@@ -7,7 +7,10 @@ from pathlib import Path
 import re
 import subprocess
 
-from .release import ALLOWED_PATHS, MAX_PACK_BYTES, PROMPT_FIELD, VERSION, catalog_entry, read_catalog_bytes, validate_patch
+from .release import (
+    ALLOWED_PATHS, MANIFEST_MAX_BYTES, MAX_PACK_BYTES, PROMPT_FIELD, PUBLIC_MANIFEST_PATH, VERSION,
+    catalog_entry, public_selection, read_catalog_bytes, validate_patch,
+)
 from .rules import CLAUSES
 
 
@@ -34,7 +37,8 @@ def _pack(root, object_id, path):
     if _git(root, "cat-file", "-t", object_name).strip() != b"blob":
         raise ValueError("The prompt pack must be a regular Git blob.")
     size = int(_git(root, "cat-file", "-s", object_name))
-    if not 0 < size <= MAX_PACK_BYTES:
+    limit = MANIFEST_MAX_BYTES if path == PUBLIC_MANIFEST_PATH else MAX_PACK_BYTES
+    if not 0 < size <= limit:
         raise ValueError("The committed prompt catalog exceeds its allowed size.")
     return read_catalog_bytes(_git(root, "cat-file", "blob", object_name))
 
@@ -66,14 +70,20 @@ def verify_commit(root, baseline, proposed, language, expected_version, *, resto
         if restore_from == baseline:
             raise ValueError("Restore from an earlier known-good release.")
         _git(root, "merge-base", "--is-ancestor", restore_from, baseline)
-        previous = catalog_entry(_pack(root, restore_from, path), language)
-        active = catalog_entry(current, language)
+        earlier = _pack(root, restore_from, path)
+        lookup = public_selection if path == PUBLIC_MANIFEST_PATH else catalog_entry
+        previous = lookup(earlier, language)
+        active = lookup(current, language)
         if active["version"] == expected_version or previous["version"] != expected_version:
             raise ValueError("The requested version does not identify the earlier catalog entry.")
         expected = deepcopy(current)
         expected_entry = expected["defaults"][language]
         expected_entry["version"] = expected_version
-        expected_entry["prompts"][PROMPT_FIELD] = previous["prompts"][PROMPT_FIELD]
+        if path == PUBLIC_MANIFEST_PATH:
+            expected_entry["rule"] = previous["rule"]
+            public_selection(next_pack, language)
+        else:
+            expected_entry["prompts"][PROMPT_FIELD] = previous["prompts"][PROMPT_FIELD]
         if expected_entry != previous or next_pack != expected:
             raise ValueError("Rollback must restore only the exact earlier catalog entry for this language.")
         result = {"language": language, "base_version": active["version"],

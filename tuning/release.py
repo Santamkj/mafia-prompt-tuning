@@ -12,9 +12,13 @@ from .rules import CLAUSES
 MAX_PACK_BYTES = 256 * 1024
 PROMPT_FIELD = "dialogue"
 VERSION = re.compile(r"[A-Za-z0-9._-]{1,64}\Z")
+PUBLIC_MANIFEST_PATH = "mafia-simulation/prompt-release.json"
+PUBLIC_RULE = "verify_own_vote"
+MANIFEST_MAX_BYTES = 16 * 1024
 ALLOWED_PATHS = {
     "AgentFrameworkService/prompt-defaults.json",
     "_backend/AgentFrameworkService/prompt-defaults.json",
+    PUBLIC_MANIFEST_PATH,
 }
 
 
@@ -27,9 +31,11 @@ def _object_without_duplicates(pairs):
     return result
 
 
-def read_catalog(path):
+def read_catalog(path, limit=MAX_PACK_BYTES):
     with path.open("rb") as source:
-        payload = source.read(MAX_PACK_BYTES + 1)
+        payload = source.read(limit + 1)
+    if len(payload) > limit:
+        raise ValueError("Prompt catalog exceeds its allowed size.")
     return read_catalog_bytes(payload)
 
 
@@ -52,11 +58,45 @@ def catalog_entry(catalog, language):
     return entry
 
 
+def public_selection(document, language):
+    if (not isinstance(document, dict) or set(document) != {"schema_version", "defaults"}
+            or type(document["schema_version"]) is not int or document["schema_version"] != 1
+            or not isinstance(document["defaults"], dict) or set(document["defaults"]) != set(CLAUSES)
+            or len(json.dumps(document, ensure_ascii=False).encode("utf-8")) > MANIFEST_MAX_BYTES):
+        raise ValueError("Unsupported public prompt manifest.")
+    for slot in document["defaults"].values():
+        if (not isinstance(slot, dict) or set(slot) != {"base_version", "version", "rule"}
+                or any(not isinstance(slot[k], str) or not VERSION.fullmatch(slot[k])
+                       for k in ("base_version", "version"))):
+            raise ValueError("Invalid public prompt selection.")
+        if slot["rule"] is None and slot["version"] == slot["base_version"]:
+            continue
+        if slot["rule"] != PUBLIC_RULE or slot["version"] != slot["base_version"] + "-vote1":
+            raise ValueError("Only the approved vote rule may be selected.")
+    return document["defaults"][language]
+
+
+def validate_public_release(base, proposed, language, expected_version):
+    active = public_selection(base, language)
+    public_selection(proposed, language)
+    target_version = active["base_version"] + "-vote1"
+    if active["rule"] is not None or expected_version != target_version:
+        raise ValueError("A public release must select the approved rule once on the baked version.")
+    expected = deepcopy(base)
+    expected["defaults"][language].update(version=target_version, rule=PUBLIC_RULE)
+    if proposed != expected:
+        raise ValueError("Public release may only change the selected language and approved rule.")
+    return {"language": language, "base_version": active["version"], "candidate_version": expected_version,
+            "field": PROMPT_FIELD, "rule": PUBLIC_RULE, "path": PUBLIC_MANIFEST_PATH}
+
+
 def validate_patch(base, proposed, language, expected_version, paths):
     if len(paths) != 1 or paths[0] not in ALLOWED_PATHS:
         raise ValueError("Release must modify only the approved prompt catalog.")
     if language not in CLAUSES or not VERSION.fullmatch(expected_version):
         raise ValueError("Invalid release language or version.")
+    if paths[0] == PUBLIC_MANIFEST_PATH:
+        return validate_public_release(base, proposed, language, expected_version)
     entry = catalog_entry(base, language)
     previous = entry["prompts"][PROMPT_FIELD]
     if entry["version"] == expected_version or CLAUSES[language] in previous:
@@ -80,7 +120,8 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("paths", nargs="+", help="Complete list of paths modified by the proposed commit.")
     args = parser.parse_args()
-    evidence = validate_patch(read_catalog(args.base), read_catalog(args.proposed),
+    limit = MANIFEST_MAX_BYTES if args.paths == [PUBLIC_MANIFEST_PATH] else MAX_PACK_BYTES
+    evidence = validate_patch(read_catalog(args.base, limit), read_catalog(args.proposed, limit),
                               args.language, args.version, args.paths)
     print(json.dumps(evidence, ensure_ascii=False, sort_keys=True))
 

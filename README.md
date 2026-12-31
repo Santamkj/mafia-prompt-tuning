@@ -79,3 +79,5 @@ python -m tuning.queue --db out/queue.sqlite3 status
 프롬프트 업데이트 전 `python -m tuning.release --base <현재-팩> --proposed <후보-팩> --language ko --version <새-버전> <커밋의-변경-경로들>`로 변경 범위를 검사할 수 있습니다. 이 단계에서는 승인된 투표 응답 지침을 한 언어의 `dialogue`에 한 번 추가하고 팩 버전을 바꾸는 변경만 허용합니다. 게임 로직, 다른 언어, 구형 웹 빌드용 기준 팩을 건드리면 실패합니다.
 
 PR 검사에서는 `python -m tuning.git_release --repository <체크아웃> --baseline <대상-커밋-SHA> --proposed <후보-커밋-SHA> --language ko --version <버전>`을 실행합니다. 검사는 현재 브랜치의 편집 파일이나 입력받은 경로 목록 대신 두 Git 커밋의 실제 변경을 확인합니다. 롤백 요청에는 같은 옵션에 `--restore-from <이전에-운영-적용을-확인한-커밋-SHA>`를 추가합니다. 해당 언어의 이전 버전과 대화 문구만 복구할 수 있습니다. 이 검사는 커밋을 만들거나 원격 저장소에 쓰지 않습니다.
+
+공개 사이트의 `mafia-simulation/prompt-release.json`으로 승인된 규칙을 선택할 수 있습니다. 팩 버전과 규칙 이름만 담고 실제 지시 문구는 서버에 고정합니다. 웹 페이지에서 이 파일이 게시된 뒤 서버에서 새로 읽을 때까지 기존 버전이 적용될 수 있습니다. 새 게임에서 실제로 적용된 버전·지문이 예상값과 일치해야 큐 확인을 진행합니다.
