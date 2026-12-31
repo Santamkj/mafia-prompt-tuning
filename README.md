@@ -71,3 +71,5 @@ python -m tuning.queue --db out/queue.sqlite3 status
 `Verify public prompt default` Actions에 승인된 릴리스의 언어·버전·지문을 입력합니다. 같은 검증을 로컬에서 실행하려면 `python -m tuning.runtime ko <version> <fingerprint>`을 사용합니다.
 
 현재 공개 기본값을 먼저 읽고, 새 게임을 만든 뒤 세션 인증으로 사용 중인 버전과 지문을 확인합니다. 종료 직전 기본값을 한 번 더 읽어 검사 도중 전환이나 롤백이 있었는지 확인합니다. 검증용 게임은 모델 추론을 호출하지 않으며 확인이 끝나면 종료합니다. 출력에는 검증 결과와 공개 팩 정보만 포함됩니다. 이 결과는 운영 큐와 연결하기 위한 확인 단계이며, 현재 합성 큐의 삭제는 기존 합성 회차 검사에서 검증합니다.
+
+프롬프트 업데이트 전 `python -m tuning.release --base <현재-팩> --proposed <후보-팩> --language ko --version <새-버전> <커밋의-변경-경로들>`로 변경 범위를 검사할 수 있습니다. 이 단계에서는 승인된 투표 응답 지침을 한 언어의 `dialogue`에 한 번 추가하고 팩 버전을 바꾸는 변경만 허용합니다. 게임 로직, 다른 언어, 구형 웹 빌드용 기준 팩을 건드리면 실패합니다.
