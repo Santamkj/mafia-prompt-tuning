@@ -4,3 +4,5 @@ __pycache__/
 out/
 tools/replay/bin/
 tools/replay/obj/
+tools/prompt-preview/bin/
+tools/prompt-preview/obj/
