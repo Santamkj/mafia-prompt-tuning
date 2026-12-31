@@ -1,6 +1,6 @@
 # Mafia Prompt Tuning
 
-Mafia Simulation용 공개 합성 검증 저장소입니다. Python 표준 라이브러리만 사용합니다. 방문자의 로그와 실험 프롬프트, 운영 키는 별도 비공개 시스템에서 관리합니다.
+Mafia Simulation용 공개 합성 검증 저장소입니다. 합성 사이클은 Python 표준 라이브러리만 사용합니다. 방문자의 로그와 실험 프롬프트, 운영 키는 별도 비공개 시스템에서 관리합니다.
 
 ```sh
 python -m unittest discover -s tests -v
@@ -14,3 +14,31 @@ python -m tuning --fixture fixtures/logs.json --baseline fixtures/defaults.ko.js
 - 결과 파일은 로컬 또는 러너 임시 폴더에만 생성됩니다. 기준 파일이나 게임 저장소를 수정하지 않고, 테스트 후보는 활성화 대기 상태로 남습니다.
 
 Actions의 **Synthetic tuning cycle**을 main에서 수동 실행하면 단위 검사 후 합성 회차를 실행합니다. 작업 요약에서 검증 결과와 합성 수정 후보를 확인할 수 있습니다. 자동 일정과 공개 게시 권한은 설정하지 않았습니다.
+
+## 합성 평가 점수 재생
+
+```sh
+python -m tuning --fixture fixtures/logs.json --baseline fixtures/defaults.ko.json --language ko --scorecard scorecard.json --out scored-out
+```
+
+합성 점수 묶음은 `synthetic: true`, `benchmark_revision`에 고정 평가기 커밋 `2ee6cb6bd46d0d46fec83fa221a4cc21898143b7`, 그리고 `rounds`에 `baseline`, `previous`, `current` 회차를 넣습니다. 각 회차에는 고유 `round_id`, 순서 `sequence`, 언어·페이즈·게임 모델·룰·기본 프롬프트 버전·채점기·기준표 버전을 담은 `cohort`, 그리고 `games`가 있습니다. 게임의 `annotation`에는 벤치마크 1.0의 항목 ID, 페이즈, 1~5점 네 항목과 오류 표시만 넣습니다. 필드와 값 예시는 `tests/test_feedback.py`의 `scorecard`에서 확인할 수 있습니다.
+
+완주 및 채점된 게임이 각 회차 10판 이상이고 유효 채점률이 95% 이상이어야 합니다. 발화량과 관계없이 각 게임의 평균에 같은 비중을 주며, 두 회차 연속 기준보다 0.3점 이상 떨어진 항목이 있으면 피드백 대상으로 판정합니다. 낮 대화의 `mafia_relevance`는 참고 지표로 집계합니다. 표본 부족이나 한 회차만 하락한 경우 큐를 유지하고 후보 생성을 보류합니다.
+
+이 경로는 고정 합성 점수를 재생합니다. 기존 벤치마크 실행, 실제 응답의 품질 비교, 자동 병합과 배포는 별도의 검증 단계입니다.
+
+## 로컬 모델로 후보 응답 비교
+
+Python에 PyYAML이 설치되어 있어야 하고, .NET 10 SDK와 원본 게임의 체크아웃이 필요합니다. 원본 저장소에서 실제 `PromptFactory`와 고정 커밋의 벤치마크 채점기를 읽습니다. 로컬 Ollama에 `qwen2.5:latest`와 `llama3.1:latest`가 있어야 합니다.
+
+```powershell
+$gameProject = 'C:/path/to/MafiaSimulation'
+dotnet build tools/replay/PromptRenderer.csproj -c Release "-p:MafiaSourceRoot=$gameProject"
+python -m tuning.replay --game-root $gameProject --renderer tools/replay/bin/Release/net10.0/PromptRenderer.dll --port 18946 --out "$env:TEMP/mafia-replay"
+```
+
+실행 전 `OLLAMA_NO_CLOUD=1`과 `OLLAMA_HOST=127.0.0.1:18946`로 Ollama를 시작합니다. 공개 투표 기록, 기권 기록, 기록 없음의 세 합성 장면에서 응답을 각각 한 번 생성합니다. 후보 입력은 기존 장면에 동일 화자·일차의 공개 투표 상태를 JSON으로 추가합니다. 명시적인 투표 질문에는 서비스의 공개 투표 응답 규칙으로 최종 발화를 만듭니다. 별도 모델의 평가기에는 응답의 버전 표시를 제거하고 같은 공개 문맥을 제공합니다.
+
+`report.json`에 장면별 최종 응답, 후보 모델의 원응답, 평가 점수와 근거, 모델 식별값이 남습니다. 이 소규모 비교는 다음 평가 대상을 고르는 데 사용합니다. 자동 게시 수락이나 전체 게임의 품질 결론은 별도의 검증이 필요합니다.
+
+`--openai-config`에 기존 비공개 Provider 설정의 경로를 주면, 같은 세 장면에서 고정 문장과 맥락에 맞는 후속 발언을 붙인 문장을 비교합니다. 생성에 `gpt-6-luna`를 최대 6회 호출하며, 채점은 위의 로컬 Ollama에서 실행합니다. 기본 실행은 로컬 생성으로 진행됩니다. 보고서에는 호출 수와 반환된 토큰 집계만 남기며 설정 파일과 키는 보고서에 포함하지 않습니다.
