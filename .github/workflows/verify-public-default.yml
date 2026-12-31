@@ -16,6 +16,10 @@ on:
         description: Expected fingerprint from the approved release
         type: string
         required: true
+      published_manifest:
+        description: Require the Pages release selection and Render readback
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -38,5 +42,10 @@ jobs:
           GAME_LANGUAGE: ${{ inputs.language }}
           PACK_VERSION: ${{ inputs.version }}
           PACK_FINGERPRINT: ${{ inputs.fingerprint }}
+          VERIFY_PUBLISHED: ${{ inputs.published_manifest }}
         run: |
-          python3 -m tuning.runtime "$GAME_LANGUAGE" "$PACK_VERSION" "$PACK_FINGERPRINT"
+          args=("$GAME_LANGUAGE" "$PACK_VERSION" "$PACK_FINGERPRINT")
+          if [[ "$VERIFY_PUBLISHED" == "true" ]]; then
+            args+=(--published-manifest)
+          fi
+          python3 -m tuning.runtime "${args[@]}"

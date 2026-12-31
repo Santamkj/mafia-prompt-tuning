@@ -6,6 +6,8 @@ import re
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .release import MANIFEST_MAX_BYTES, PUBLIC_MANIFEST_PATH, public_selection, read_catalog_bytes
+
 
 SERVICE = "https://mafia-agent-framework.onrender.com/agent-framework"
 ORIGIN = "https://santamkj.github.io"
@@ -18,8 +20,8 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def _request(path, method="GET", payload=None, token=None):
-    headers = {"Origin": ORIGIN}
+def _request(path, method="GET", payload=None, token=None, require_no_store=True):
+    headers = {"Origin": ORIGIN, "Cache-Control": "no-cache"}
     body = None
     if payload is not None:
         headers["Content-Type"] = "application/json"
@@ -33,7 +35,7 @@ def _request(path, method="GET", payload=None, token=None):
                 raise ValueError("The public site is not the allowed origin.")
             if method == "DELETE":
                 return None
-            if response.headers.get("Cache-Control") != "no-store":
+            if require_no_store and response.headers.get("Cache-Control") != "no-store":
                 raise ValueError("The session version response must disable caching.")
             content = response.read(METADATA_LIMIT + 1)
     except HTTPError as error:
@@ -44,6 +46,21 @@ def _request(path, method="GET", payload=None, token=None):
     if not isinstance(data, dict):
         raise ValueError("Unexpected shape of runtime response.")
     return data
+
+
+def _manifest_selection(language):
+    request = Request(f"{ORIGIN}/ProjectArchive.github.io/{PUBLIC_MANIFEST_PATH}",
+                      headers={"Cache-Control": "no-cache", "Accept": "application/json"})
+    try:
+        with build_opener(NoRedirect).open(request, timeout=TIMEOUT_SECONDS) as response:
+            if response.headers.get_content_type() != "application/json":
+                raise ValueError("The public update file must be served as JSON.")
+            payload = response.read(MANIFEST_MAX_BYTES + 1)
+    except HTTPError as error:
+        raise ValueError(f"The public update file returned HTTP {error.code}.") from None
+    if len(payload) > MANIFEST_MAX_BYTES:
+        raise ValueError("The public update file exceeds its allowed size.")
+    return public_selection(read_catalog_bytes(payload), language)
 
 
 def _require_default(snapshot, language, version, fingerprint):
@@ -92,13 +109,30 @@ def verify(language, version, fingerprint):
             "source": "default", "new_session_verified": True}
 
 
+def verify_published(language, version, fingerprint):
+    if language not in {"ko", "en"}:
+        raise ValueError("Invalid expected language.")
+    selected = _manifest_selection(language)
+    if selected["version"] != version:
+        raise ValueError("Pages has not published the requested version.")
+    health = _request("/health", require_no_store=False)
+    if health.get("status") != "ok" or health.get("prompt_release") != "published":
+        raise ValueError("Render has not loaded a valid public update file.")
+    proof = verify(language, version, fingerprint)
+    if _manifest_selection(language) != selected:
+        raise ValueError("The public version selection changed during verification.")
+    return proof
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("language", choices=("ko", "en"))
     parser.add_argument("version")
     parser.add_argument("fingerprint")
+    parser.add_argument("--published-manifest", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(verify(args.language, args.version, args.fingerprint), sort_keys=True))
+    check = verify_published if args.published_manifest else verify
+    print(json.dumps(check(args.language, args.version, args.fingerprint), sort_keys=True))
 
 
 if __name__ == "__main__":

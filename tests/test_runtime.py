@@ -1,7 +1,7 @@
 from unittest import TestCase
 from unittest.mock import patch
 
-from tuning.runtime import verify
+from tuning.runtime import verify, verify_published
 
 
 class RuntimeProofTests(TestCase):
@@ -56,4 +56,39 @@ class RuntimeProofTests(TestCase):
                                self.metadata(effective_version="previous"), None]
         with self.assertRaisesRegex(ValueError, "effective default"):
             verify("ko", self.version, self.fingerprint)
+        self.assertEqual(request.call_args.kwargs["method"], "DELETE")
+
+    @patch("tuning.runtime._manifest_selection")
+    @patch("tuning.runtime._request")
+    def test_a_published_manifest_needs_pages_render_and_an_authenticated_new_session(self, request, selection):
+        selection.return_value = {"base_version": "cozy-test", "version": self.version, "rule": "fixture"}
+        request.side_effect = [{"status": "ok", "prompt_release": "published"},
+                               self.metadata(), self.created(), self.metadata(), self.metadata(), None]
+        proof = verify_published("ko", self.version, self.fingerprint)
+        self.assertTrue(proof["new_session_verified"])
+        self.assertEqual(selection.call_count, 2)
+        self.assertEqual(request.call_args_list[0].args, ("/health",))
+        self.assertEqual(request.call_args.kwargs["method"], "DELETE")
+
+    @patch("tuning.runtime._manifest_selection")
+    @patch("tuning.runtime._request")
+    def test_hosted_gate_rejects_stale_pages_or_a_baked_only_render(self, request, selection):
+        selection.return_value = {"version": "stale"}
+        with self.assertRaisesRegex(ValueError, "Pages"):
+            verify_published("ko", self.version, self.fingerprint)
+        request.assert_not_called()
+        selection.return_value = {"version": self.version}
+        request.return_value = {"status": "ok", "prompt_release": "baked"}
+        with self.assertRaisesRegex(ValueError, "Render"):
+            verify_published("ko", self.version, self.fingerprint)
+        self.assertEqual(request.call_count, 1)
+
+    @patch("tuning.runtime._manifest_selection")
+    @patch("tuning.runtime._request")
+    def test_manifest_rollback_after_the_session_proof_blocks_activation(self, request, selection):
+        selection.side_effect = [{"version": self.version}, {"version": "rolled-back"}]
+        request.side_effect = [{"status": "ok", "prompt_release": "published"},
+                               self.metadata(), self.created(), self.metadata(), self.metadata(), None]
+        with self.assertRaisesRegex(ValueError, "changed during verification"):
+            verify_published("ko", self.version, self.fingerprint)
         self.assertEqual(request.call_args.kwargs["method"], "DELETE")
