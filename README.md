@@ -37,6 +37,10 @@ dotnet build tools/replay/PromptRenderer.csproj -c Release "-p:MafiaSourceRoot=$
 python -m tuning.replay --game-root $gameProject --renderer tools/replay/bin/Release/net10.0/PromptRenderer.dll --port 18946 --out "$env:TEMP/mafia-replay"
 ```
 
+영어 세 장면을 검사할 때는 `--language en`을 추가하고 별도 출력 폴더를 사용합니다. 언어마다 해당 Unity 프롬프트 에셋을 읽습니다. 영어 채점은 기존 평가표와 점수 범위를 사용하고, 평가 대상과 자연스러운 말투를 판단하는 기준 대화를 영어판으로 지정합니다. 한국어와 영어 점수는 따로 비교합니다.
+
+`--local-contextual`은 고정된 사실 응답과 허용 목록의 후속 발화를 붙인 응답을 비교합니다. 설치된 로컬 모델은 후속 발화의 선택지만 고릅니다. 평가 결과에는 실제 사용한 선택지와 고정 사실 상태를 따로 남깁니다.
+
 실행 전 `OLLAMA_NO_CLOUD=1`과 `OLLAMA_HOST=127.0.0.1:18946`로 Ollama를 시작합니다. 공개 투표 기록, 기권 기록, 기록 없음의 세 합성 장면에서 응답을 각각 한 번 생성합니다. 후보 입력은 기존 장면에 동일 화자·일차의 공개 투표 상태를 JSON으로 추가합니다. 명시적인 투표 질문에는 서비스의 공개 투표 응답 규칙으로 최종 발화를 만듭니다. 별도 모델의 평가기에는 응답의 버전 표시를 제거하고 같은 공개 문맥을 제공합니다.
 
 `report.json`에 장면별 최종 응답, 후보 모델의 원응답, 평가 점수와 근거, 모델 식별값이 남습니다. 이 소규모 비교는 다음 평가 대상을 고르는 데 사용합니다. 자동 게시 수락이나 전체 게임의 품질 결론은 별도의 검증이 필요합니다.

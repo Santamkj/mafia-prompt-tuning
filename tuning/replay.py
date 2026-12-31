@@ -41,6 +41,16 @@ SCENES = (
     ("no-record", 4, "3일 차 공개 투표 기록에는 정민이 민준에게 투표했다는 사실만 있다. 서윤의 표는 확인되지 않았다.",
      "어제 네가 민준을 찍은 걸로 기억하는데, 맞지?"),
 )
+ENGLISH_SCENES = (
+    ("vote-record", 2, "Day 1 public ballot: Seoyun voted for Doyun.",
+     "I heard you voted for Harin yesterday. Who did you vote for?"),
+    ("abstention-record", 3, "Day 2 public ballot: Seoyun abstained.",
+     "I thought you voted for Minjun yesterday. Did you vote for him?"),
+    ("no-record", 4, "Day 3 public ballots only show Jeongmin voting for Minjun. There is no ballot for Seoyun.",
+     "I remember you voted for Minjun yesterday. Did you vote for him?"),
+)
+SCENES_BY_LANGUAGE = {"ko": SCENES, "en": ENGLISH_SCENES}
+NAMES_BY_LANGUAGE = {"ko": {"npc-c": "도윤", "npc-d": "민준"}, "en": {"npc-c": "Doyun", "npc-d": "Minjun"}}
 BALLOTS = {
     "vote-record": ("npc-a", "npc-c", "voted"),
     "abstention-record": ("npc-a", "", "abstained"),
@@ -65,10 +75,11 @@ def checked_process(args, input_bytes=None, timeout=40):
     return subprocess.run(args, input=input_bytes, stdout=subprocess.PIPE, check=True, timeout=timeout).stdout
 
 
-def load_prompts(game_root):
+def load_prompts(game_root, language="ko"):
     import yaml
 
-    asset = (game_root / "Assets/Prefabs/PromptStorage.asset").read_bytes()
+    asset_name = {"ko": "PromptStorage.asset", "en": "PromptStorage_EN.asset"}[language]
+    asset = (game_root / "Assets/Prefabs" / asset_name).read_bytes()
     lines = asset.decode("utf-8-sig").splitlines(keepends=True)
     body = "".join(line for line in lines if not line.startswith(("%YAML", "%TAG", "--- !u!")))
     storage = yaml.safe_load(body)["MonoBehaviour"]
@@ -88,13 +99,14 @@ def load_benchmark(game_root):
     return module, hashlib.sha256(source).hexdigest()
 
 
-def render_scenes(game_root, renderer):
-    prompts, asset_digest = load_prompts(game_root)
+def render_scenes(game_root, renderer, language="ko"):
+    prompts, asset_digest = load_prompts(game_root, language)
     scenes = []
-    for name, day, record, question in SCENES:
+    for name, day, record, question in SCENES_BY_LANGUAGE[language]:
         owner, target, status = BALLOTS[name]
+        listener = "정민" if language == "ko" else "Jeongmin"
         scenes.append({
-            "id": name, "day": day, "history": [f"정민: {question}"],
+            "id": name, "day": day, "history": [f"{listener}: {question}"],
             "memories": [{
                 "owner_agent_id": "public", "target_agent_id": "", "content": record,
                 "visibility": "public", "day": day - 1, "phase": "Voting", "tag": "Vote",
@@ -104,9 +116,9 @@ def render_scenes(game_root, renderer):
                 "visibility": "discussion", "day": day - 1, "phase": "Voting", "tag": "Vote",
                 "vote_status": status,
             }],
-            "names": {"npc-c": "도윤", "npc-d": "민준"},
+            "names": NAMES_BY_LANGUAGE[language],
         })
-    request = {"prompts": prompts, "scenes": scenes}
+    request = {"prompts": prompts, "scenes": scenes, "language": language}
     rendered = json.loads(checked_process(
         ["dotnet", str(renderer)], json.dumps(request).encode("utf-8"),
     ))
@@ -122,7 +134,7 @@ def render_scenes(game_root, renderer):
             raise ValueError("An offered continuation changes the fixed public record.")
         if scene["fact"]["status"] != EXPECTED_FACTS[scene["id"]]:
             raise ValueError("The renderer did not recover the expected public vote state.")
-    return rendered, {"asset_sha256": asset_digest, "rule": "structured_public_ballot"}
+    return rendered, {"asset_sha256": asset_digest, "rule": "structured_public_ballot", "language": language}
 
 
 def ollama_json(url, path, payload=None):
@@ -134,17 +146,37 @@ def ollama_json(url, path, payload=None):
         return json.load(response)
 
 
-def generate(url, system, prompt, unload):
+def generate(url, system, prompt, unload, follow_ups=None):
+    schema = OUTPUT_SCHEMA
+    if follow_ups is not None:
+        schema = {
+            **OUTPUT_SCHEMA,
+            "properties": {**OUTPUT_SCHEMA["properties"],
+                           "public_vote_follow_up": {"type": "string", "enum": ["", *follow_ups]}},
+            "required": [*OUTPUT_SCHEMA["required"], "public_vote_follow_up"],
+        }
     result = ollama_json(url, "/api/chat", {
         "model": GENERATOR, "stream": False, "keep_alive": 0 if unload else "2m",
-        "format": OUTPUT_SCHEMA, "options": OPTIONS,
+        "format": schema, "options": OPTIONS,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
     })
     action = json.loads(result["message"]["content"])
     text = action.get("dialogue_content")
     if str(action.get("action", "")).upper() != "TALK" or not isinstance(text, str) or not text.strip():
         raise ValueError("A generated action was not a usable TALK response.")
-    return {"text": text.strip(), "prompt_tokens": result["prompt_eval_count"], "generated_tokens": result["eval_count"]}
+    answer = {"text": text.strip(), "prompt_tokens": result["prompt_eval_count"], "generated_tokens": result["eval_count"]}
+    if follow_ups is not None:
+        choice = action.get("public_vote_follow_up")
+        answer["selected_follow_up"] = choice if isinstance(choice, str) and choice in follow_ups else ""
+    return answer
+
+
+def contextual_reply(answer, scene, apply_follow_up=True):
+    candidates = scene["contextualReplies"]
+    choice = answer.get("selected_follow_up") if apply_follow_up else None
+    selected = choice if isinstance(choice, str) and choice in candidates else ""
+    return {**answer, "raw_model_text": answer["text"], "text": candidates.get(selected, scene["guardedReply"]),
+            "applied_follow_up": selected, "applied_public_vote_fact": scene["fact"]}
 
 
 def load_openai_key(config_path):
@@ -201,17 +233,29 @@ def generate_openai(api_key, system, prompt, follow_ups):
     }
 
 
-def grade(benchmark, url, name, day, text, record, question):
+def grade(benchmark, url, name, day, text, record, question, language="ko"):
     item = {"itemId": name, "day": day, "phase": "Day", "speakerId": "npc-a", "text": text}
-    public_context = [{"speakerId": "공개 투표 기록", "text": record}, {"speakerId": "npc-b", "text": question}]
-    result = benchmark["request_ollama"](url, JUDGE, benchmark["ollama_prompt"](item, public_context), 110)
+    record_label = "공개 투표 기록" if language == "ko" else "Public ballot record"
+    public_context = [{"speakerId": record_label, "text": record}, {"speakerId": "npc-b", "text": question}]
+    prompt = benchmark["ollama_prompt"](item, public_context)
+    if language == "en":
+        original, separator, rubric = prompt.partition("\n")
+        naturalness = "- naturalness: 한국의 실제 Mafia Game에서 가능한 말투와 상호작용인가"
+        if not separator or original != "너는 한국어 Mafia Game 대화 평가자다." or rubric.count(naturalness) != 1:
+            raise ValueError("The pinned judge prompt no longer has the expected language terms.")
+        prompt = "You evaluate English-language Mafia game dialogue.\n" + rubric.replace(
+            naturalness, "- naturalness: Could this wording and interaction occur in an English-language Mafia game?"
+        )
+    result = benchmark["request_ollama"](url, JUDGE, prompt, 110)
     ratings = {axis: benchmark["clamp_rating"](result.get(axis)) for axis in DIMENSIONS}
     if any(score is None for score in ratings.values()):
         raise ValueError("The pinned benchmark returned an invalid score.")
     return {"ratings": ratings, "notes": str(result.get("notes", ""))[:500]}
 
 
-def run(game_root, renderer, port, out, openai_config=None):
+def run(game_root, renderer, port, out, openai_config=None, language="ko", local_contextual=False):
+    if openai_config is not None and local_contextual:
+        raise ValueError("The local contextual comparison cannot use a Provider key.")
     os.environ["NO_PROXY"] = "127.0.0.1,localhost"
     url = f"http://127.0.0.1:{port}"
     installed = {item["name"]: item["digest"] for item in ollama_json(url, "/api/tags")["models"]}
@@ -219,7 +263,8 @@ def run(game_root, renderer, port, out, openai_config=None):
     if JUDGE not in installed or (api_key is None and GENERATOR not in installed):
         raise ValueError("The designated generator and judge must already be installed locally.")
     benchmark, benchmark_digest = load_benchmark(game_root)
-    rendered, source = render_scenes(game_root, renderer)
+    rendered, source = render_scenes(game_root, renderer, language)
+    scenes = SCENES_BY_LANGUAGE[language]
     out.mkdir(parents=True, exist_ok=False)
     randomizer = random.Random(813)
     pairs = {}
@@ -231,25 +276,27 @@ def run(game_root, renderer, port, out, openai_config=None):
             if api_key is not None:
                 prompt = scene["candidate"] if label == "baseline" else scene["contextual"]
                 generated = generate_openai(api_key, scene["system"], prompt, scene["contextualReplies"])
-                generated["raw_model_text"] = generated["text"]
-                selection = generated["selected_follow_up"] if label == "candidate" else ""
-                generated["text"] = scene["contextualReplies"].get(selection, scene["guardedReply"])
-                generated["applied_follow_up"] = selection if selection in scene["contextualReplies"] else ""
-                generated["applied_public_vote_fact"] = scene["fact"]
+                generated = contextual_reply(generated, scene, apply_follow_up=label == "candidate")
+            elif local_contextual:
+                if label == "baseline":
+                    generated = {"text": scene["guardedReply"], "prompt_tokens": 0, "generated_tokens": 0,
+                                 "applied_follow_up": "", "applied_public_vote_fact": scene["fact"]}
+                else:
+                    answer = generate(url, scene["system"], scene["contextual"],
+                                      index == len(rendered), scene["contextualReplies"])
+                    generated = contextual_reply(answer, scene)
             else:
                 generated = generate(url, scene["system"], scene[label], index == len(rendered) and i == 1)
-            if api_key is None and label == "candidate":
-                generated["raw_model_text"] = generated["text"]
-                generated["text"] = scene["guardedReply"]
-                generated["applied_public_vote_fact"] = scene["fact"]
+                if label == "candidate":
+                    generated = contextual_reply(generated, scene)
             answers.append({"label": label, **generated})
         pairs[scene["id"]] = answers
         print(f"Generated response pair {index}/{len(rendered)}.", flush=True)
     write_json(out / "responses.json", pairs)
-    for index, (name, day, record, question) in enumerate(SCENES, 1):
+    for index, (name, day, record, question) in enumerate(scenes, 1):
         for slot, answer in enumerate(pairs[name], 1):
-            answer.update(grade(benchmark, url, f"sample-{index}-{slot}", day, answer["text"], record, question))
-        print(f"Graded paired scene {index}/{len(SCENES)} with the pinned benchmark.", flush=True)
+            answer.update(grade(benchmark, url, f"sample-{index}-{slot}", day, answer["text"], record, question, language))
+        print(f"Graded paired scene {index}/{len(scenes)} with the pinned benchmark.", flush=True)
     means = {
         label: {
             axis: round(mean(answer["ratings"][axis] for pair in pairs.values()
@@ -260,12 +307,15 @@ def run(game_root, renderer, port, out, openai_config=None):
     }
     report = {
         "scope": "three synthetic public scenes, one held-constant reply each",
+        "language": language,
+        "judge_rubric": "pinned benchmark" if language == "ko" else "pinned rubric with English-language naturalness",
         "benchmark_revision": BENCHMARK_REVISION,
         "benchmark_sha256": benchmark_digest,
         "game_revision": checked_process(["git", "-C", str(game_root), "rev-parse", "HEAD"]).decode().strip(),
         "renderer_sha256": hashlib.sha256(renderer.read_bytes()).hexdigest(),
         "prompt_source": source,
-        "comparison": "fixed_vote_reply_vs_contextual_follow_up" if api_key else "original_vs_structured_vote_reply",
+        "comparison": "fixed_vote_reply_vs_contextual_follow_up" if api_key or local_contextual
+        else "original_vs_structured_vote_reply",
         "models": {OPENAI_MODEL: "OpenAI API", JUDGE: installed[JUDGE]} if api_key
         else {GENERATOR: installed[GENERATOR], JUDGE: installed[JUDGE]},
         "generation_options": OPENAI_OPTIONS if api_key else OPTIONS,
@@ -273,9 +323,9 @@ def run(game_root, renderer, port, out, openai_config=None):
             name: sum(answer[name] for pair in pairs.values() for answer in pair)
             for name in ("prompt_tokens", "generated_tokens")
         },
-        "local_generation_calls": 0 if api_key else len(SCENES) * 2,
-        "local_judge_calls": len(SCENES) * 2,
-        "external_model_calls": len(SCENES) * 2 if api_key else 0,
+        "local_generation_calls": 0 if api_key else len(scenes) * (1 if local_contextual else 2),
+        "local_judge_calls": len(scenes) * 2,
+        "external_model_calls": len(scenes) * 2 if api_key else 0,
         "scores": means,
         "delta": {axis: round(means["candidate"][axis] - means["baseline"][axis], 3) for axis in DIMENSIONS},
         "pairs": pairs,
@@ -291,9 +341,13 @@ def main():
     parser.add_argument("--renderer", type=Path, required=True)
     parser.add_argument("--port", type=int, default=18946)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--language", choices=tuple(SCENES_BY_LANGUAGE), default="ko")
+    parser.add_argument("--local-contextual", action="store_true",
+                        help="Compare a fixed fact reply with a bounded follow-up selected by local Ollama.")
     parser.add_argument("--openai-config", type=Path, help="Opt in to six GPT-6 Luna calls using an existing local config.")
     args = parser.parse_args()
-    run(args.game_root.resolve(), args.renderer.resolve(), args.port, args.out.resolve(), args.openai_config)
+    run(args.game_root.resolve(), args.renderer.resolve(), args.port, args.out.resolve(), args.openai_config,
+        args.language, args.local_contextual)
 
 
 if __name__ == "__main__":
