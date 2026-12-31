@@ -8,9 +8,9 @@ from tuning.feedback import BENCHMARK_REVISION, DIMENSIONS, evaluate_feedback
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 
-def scorecard(phase="meeting", count=10):
+def scorecard(phase="meeting", count=10, *, language="ko"):
     cohort = {
-        "language": "ko", "phase": phase, "game_model": "fixture-model",
+        "language": language, "phase": phase, "game_model": "fixture-model",
         "ruleset": "fixture-rules", "default_prompt_version": "fixture-prompt-v1",
         "grader_id": "fixture-grader", "rubric_version": "fixture-rubric-v1",
     }

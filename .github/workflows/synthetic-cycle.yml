@@ -1,6 +1,15 @@
 name: Synthetic tuning cycle
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/synthetic-cycle.yml"
+      - "fixtures/**"
+      - "tests/**"
+      - "tuning/**"
+  schedule:
+    - cron: "17 1 * * 1"
   workflow_dispatch:
     inputs:
       runner:
@@ -20,6 +29,7 @@ concurrency:
 
 jobs:
   synthetic:
+    if: github.repository == 'Santamkj/mafia-prompt-tuning' && github.event.repository.private == false
     runs-on: ${{ inputs.runner == 'macos-15' && 'macos-15' || 'ubuntu-slim' }}
     timeout-minutes: 5
     steps:
@@ -33,13 +43,18 @@ jobs:
         run: exit 1
       - name: Test quotas and candidate guard
         run: python3 -m unittest discover -s tests -v
-      - name: Run one synthetic cycle
+      - name: Generate Korean and English synthetic candidates
         run: |
-          python3 -m tuning --fixture fixtures/logs.json --baseline fixtures/defaults.ko.json --language ko --out "$RUNNER_TEMP/tuning-cycle"
-          {
-            printf '### 검증 결과\n\n```json\n'
-            cat "$RUNNER_TEMP/tuning-cycle/report.json"
-            printf '```\n\n### 합성 프롬프트 수정 후보\n\n```json\n'
-            cat "$RUNNER_TEMP/tuning-cycle/candidate.json"
-            printf '```\n'
-          } >> "$GITHUB_STEP_SUMMARY"
+          for language in ko en; do
+            fixture=fixtures/logs.json
+            if [ "$language" = en ]; then
+              fixture=fixtures/logs.en.json
+            fi
+            output="$RUNNER_TEMP/tuning-cycle-$language"
+            python3 -m tuning --fixture "$fixture" --baseline "fixtures/defaults.$language.json" --language "$language" --out "$output"
+            {
+              printf '### %s 합성 검증 결과\n\n```json\n' "$language"
+              cat "$output/report.json"
+              printf '```\n\n'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done

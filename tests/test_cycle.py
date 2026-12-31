@@ -101,35 +101,54 @@ class IntegratedCycleTests(unittest.TestCase):
         self.assertEqual(self.cycle.start_game("fixture-after-expiry", "ko")["version"], "fixture-v12")
         self.assertEqual(self.states(), {"fixture-01": "expired", "fixture-02": "expired"})
 
-    def test_score_backed_round_requires_the_current_sample_to_match_its_lease(self):
-        data = read_small_json(FIXTURES / "logs.json")
+    def test_korean_score_backed_round_requires_its_own_lease_and_new_game(self):
+        self.check_score_backed_round("ko", "logs.json", "fixture")
+
+    def test_english_score_backed_round_requires_its_own_lease_and_new_game(self):
+        self.cycle.seed("en", "fixture-v12", read_small_json(FIXTURES / "defaults.en.json"))
+        self.check_score_backed_round("en", "logs.en.json", "fixture-en")
+
+    def check_score_backed_round(self, language, fixture_name, id_prefix):
+        other_language = "ko" if language == "en" else "en"
+        self.cycle.seed(other_language, "fixture-v12",
+                        read_small_json(FIXTURES / f"defaults.{other_language}.json"))
+        self.cycle.enqueue("fixture-unrelated-input", other_language, "fixture-v12")
+        data = read_small_json(FIXTURES / fixture_name)
         template = data["games"][2]
         for index in range(4, 11):
             game = deepcopy(template)
-            game["id"] = f"fixture-{index:02}"
+            game["id"] = f"{id_prefix}-{index:02}"
             data["games"].append(game)
         fixture = self.root / "expanded.json"
         write_json(fixture, data)
         ids = [game["id"] for game in data["games"]]
-        self.enqueue(*ids)
-        score = scorecard()
+        for batch_id in ids:
+            self.cycle.enqueue(batch_id, language, "fixture-v12")
+        old_game = self.cycle.start_game("fixture-before-scored-round", language)
+        unrelated_game = self.cycle.start_game("fixture-other-language", other_language)
+        score = scorecard(language=language)
         apply_drop(score, ["previous", "current"])
         for group in score["rounds"].values():
             group["cohort"]["default_prompt_version"] = "fixture-v12"
         with self.assertRaisesRegex(ValueError, "Score evidence does not match"):
-            self.cycle.prepare("ko", fixture, self.root / "rejected", scorecard=score)
+            self.cycle.prepare(language, fixture, self.root / "rejected", scorecard=score)
         for game, batch_id in zip(score["rounds"]["current"]["games"], ids):
             game["game_id"] = batch_id
             game["annotation"]["source_evaluation_set_id"] = batch_id
-        result = self.cycle.prepare("ko", fixture, self.root / "scored", scorecard=score)
+        result = self.cycle.prepare(language, fixture, self.root / "scored", scorecard=score)
         self.assertEqual(result["status"], "candidate_validated")
-        self.assertEqual(len(result["batch_ids"]), 10)
+        self.assertEqual(set(result["batch_ids"]), set(ids))
         lease_id = result["lease_id"]
         self.assertTrue(self.cycle.publish(lease_id))
+        self.assertFalse(self.cycle.confirm(lease_id, old_game["game_id"]))
+        self.assertFalse(self.cycle.confirm(lease_id, unrelated_game["game_id"]))
         self.assertTrue(all(value == "pending" for value in self.states().values()))
-        game = self.cycle.start_game("fixture-scored-game", "ko")
+        game = self.cycle.start_game("fixture-scored-game", language)
+        self.assertEqual(game["version"], result["candidate_version"])
+        self.assertNotEqual(game["digest"], old_game["digest"])
+        self.assertTrue(game["prompts"][FIELD].endswith(CLAUSES[language]))
         self.assertTrue(self.cycle.confirm(lease_id, game["game_id"]))
-        self.assertTrue(all(value == "consumed" for value in self.states().values()))
+        self.assertEqual(self.states(), dict.fromkeys(ids, "consumed") | {"fixture-unrelated-input": "pending"})
 
 
 if __name__ == "__main__":
