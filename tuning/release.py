@@ -30,9 +30,26 @@ def _object_without_duplicates(pairs):
 def read_catalog(path):
     with path.open("rb") as source:
         payload = source.read(MAX_PACK_BYTES + 1)
+    return read_catalog_bytes(payload)
+
+
+def read_catalog_bytes(payload):
     if not 0 < len(payload) <= MAX_PACK_BYTES:
         raise ValueError("Prompt catalog exceeds its allowed size.")
     return json.loads(payload, object_pairs_hook=_object_without_duplicates)
+
+
+def catalog_entry(catalog, language):
+    if (not isinstance(catalog, dict) or set(catalog) != {"schema_version", "defaults", "legacy_defaults"}
+            or type(catalog["schema_version"]) is not int or catalog["schema_version"] != 1
+            or not isinstance(catalog["defaults"], dict)):
+        raise ValueError("Unsupported catalog shape.")
+    entry = catalog["defaults"].get(language)
+    if (not isinstance(entry, dict) or set(entry) != {"version", "prompts"}
+            or not isinstance(entry["version"], str) or not VERSION.fullmatch(entry["version"])
+            or not isinstance(entry["prompts"], dict) or not isinstance(entry["prompts"].get(PROMPT_FIELD), str)):
+        raise ValueError("The catalog has no supported dialogue slot.")
+    return entry
 
 
 def validate_patch(base, proposed, language, expected_version, paths):
@@ -40,16 +57,7 @@ def validate_patch(base, proposed, language, expected_version, paths):
         raise ValueError("Release must modify only the approved prompt catalog.")
     if language not in CLAUSES or not VERSION.fullmatch(expected_version):
         raise ValueError("Invalid release language or version.")
-    if (not isinstance(base, dict) or set(base) != {"schema_version", "defaults", "legacy_defaults"}
-            or type(base["schema_version"]) is not int or base["schema_version"] != 1
-            or not isinstance(base["defaults"], dict)):
-        raise ValueError("Unsupported base catalog shape.")
-
-    entry = base["defaults"].get(language)
-    if (not isinstance(entry, dict) or set(entry) != {"version", "prompts"}
-            or not isinstance(entry["version"], str) or not VERSION.fullmatch(entry["version"])
-            or not isinstance(entry["prompts"], dict) or not isinstance(entry["prompts"].get(PROMPT_FIELD), str)):
-        raise ValueError("The baseline has no supported dialogue slot.")
+    entry = catalog_entry(base, language)
     previous = entry["prompts"][PROMPT_FIELD]
     if entry["version"] == expected_version or CLAUSES[language] in previous:
         raise ValueError("Use a fresh version and apply each rule once.")
