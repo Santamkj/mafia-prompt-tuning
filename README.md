@@ -42,3 +42,26 @@ python -m tuning.replay --game-root $gameProject --renderer tools/replay/bin/Rel
 `report.json`에 장면별 최종 응답, 후보 모델의 원응답, 평가 점수와 근거, 모델 식별값이 남습니다. 이 소규모 비교는 다음 평가 대상을 고르는 데 사용합니다. 자동 게시 수락이나 전체 게임의 품질 결론은 별도의 검증이 필요합니다.
 
 `--openai-config`에 기존 비공개 Provider 설정의 경로를 주면, 같은 세 장면에서 고정 문장과 맥락에 맞는 후속 발언을 붙인 문장을 비교합니다. 생성에 `gpt-6-luna`를 최대 6회 호출하며, 채점은 위의 로컬 Ollama에서 실행합니다. 기본 실행은 로컬 생성으로 진행됩니다. 보고서에는 호출 수와 반환된 토큰 집계만 남기며 설정 파일과 키는 보고서에 포함하지 않습니다.
+
+## 로컬 합성 평가 큐
+
+`python -m tuning.queue --db out/queue.sqlite3 --help`로 제출·회차 잠금·실패 후 반환·철회·상태 조회 명령을 확인할 수 있습니다. 언어와 기본 프롬프트 버전이 같은 합성 묶음만 한 번에 잠급니다. 잠금이 만료되거나 회차에 포함된 자료를 철회하면 나머지 묶음은 다시 대기 상태가 됩니다.
+
+### 합성 게임까지 연결한 검증
+
+```sh
+mkdir -p out
+python -m tuning.cycle --db out/queue.sqlite3 seed ko fixture-v12 fixtures/defaults.ko.json
+python -m tuning.cycle --db out/queue.sqlite3 start-game fixture-old-game ko
+python -m tuning.queue --db out/queue.sqlite3 enqueue fixture-01 ko fixture-v12
+python -m tuning.queue --db out/queue.sqlite3 enqueue fixture-02 ko fixture-v12
+python -m tuning.cycle --db out/queue.sqlite3 prepare ko fixtures/logs.json out/evaluation
+python -m tuning.cycle --db out/queue.sqlite3 publish LEASE_ID
+python -m tuning.cycle --db out/queue.sqlite3 start-game fixture-new-game ko
+python -m tuning.cycle --db out/queue.sqlite3 confirm LEASE_ID fixture-new-game
+python -m tuning.queue --db out/queue.sqlite3 status
+```
+
+`LEASE_ID`는 `prepare`가 출력합니다. 후보 생성과 기본값 변경 후에도 묶음은 대기 중입니다. `start-game`은 현재 기본 프롬프트의 실제 내용과 버전을 새 합성 세션에 저장합니다. `confirm`은 저장된 세션과 현재 기본값을 대조해 같은 후보를 읽은 회차만 완료 처리합니다. 이전 세션 ID를 다시 사용하면 그 세션은 이전 프롬프트를 그대로 읽습니다. 늦게 받은 묶음은 대기하고, 처리 완료·철회·만료된 ID는 중복 제출을 막기 위한 기록으로 남습니다.
+
+`prepare`에 `--scorecard`를 주면 현재 점수 묶음의 게임 ID와 기본 버전이 잠긴 회차와 일치할 때만 점수를 사용합니다. 전체 검증은 한 SQLite 파일에 영속화된 합성 세션을 대상으로 합니다. 실제 게임과 비공개 운영 저장소는 별도 연결이 필요합니다.
