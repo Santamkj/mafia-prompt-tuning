@@ -1,0 +1,42 @@
+name: Verify public prompt default
+
+on:
+  workflow_dispatch:
+    inputs:
+      language:
+        description: Game language
+        type: choice
+        options: [ko, en]
+        required: true
+      version:
+        description: Expected release pack version
+        type: string
+        required: true
+      fingerprint:
+        description: Expected fingerprint from the approved release
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-public-prompt-default
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check the catalog and an authenticated new session
+        env:
+          GAME_LANGUAGE: ${{ inputs.language }}
+          PACK_VERSION: ${{ inputs.version }}
+          PACK_FINGERPRINT: ${{ inputs.fingerprint }}
+        run: |
+          python3 -m tuning.runtime "$GAME_LANGUAGE" "$PACK_VERSION" "$PACK_FINGERPRINT"
