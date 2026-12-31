@@ -76,18 +76,30 @@ def public_selection(document, language):
     return document["defaults"][language]
 
 
+def prepare_public_release(base, language, base_version):
+    if language not in CLAUSES:
+        raise ValueError("Unsupported release language.")
+    active = public_selection(base, language)
+    if active["version"] != base_version or active["rule"] is not None:
+        raise ValueError("A public release must select the approved rule once on the baked version.")
+    target_version = active["base_version"] + "-vote1"
+    proposed = deepcopy(base)
+    proposed["defaults"][language].update(version=target_version, rule=PUBLIC_RULE)
+    public_selection(proposed, language)
+    evidence = {"language": language, "base_version": base_version, "candidate_version": target_version,
+                "field": PROMPT_FIELD, "rule": PUBLIC_RULE, "path": PUBLIC_MANIFEST_PATH}
+    return proposed, evidence
+
+
 def validate_public_release(base, proposed, language, expected_version):
     active = public_selection(base, language)
     public_selection(proposed, language)
-    target_version = active["base_version"] + "-vote1"
-    if active["rule"] is not None or expected_version != target_version:
-        raise ValueError("A public release must select the approved rule once on the baked version.")
-    expected = deepcopy(base)
-    expected["defaults"][language].update(version=target_version, rule=PUBLIC_RULE)
+    expected, evidence = prepare_public_release(base, language, active["version"])
+    if evidence["candidate_version"] != expected_version:
+        raise ValueError("The candidate version does not match the approved rule.")
     if proposed != expected:
         raise ValueError("Public release may only change the selected language and approved rule.")
-    return {"language": language, "base_version": active["version"], "candidate_version": expected_version,
-            "field": PROMPT_FIELD, "rule": PUBLIC_RULE, "path": PUBLIC_MANIFEST_PATH}
+    return evidence
 
 
 def validate_patch(base, proposed, language, expected_version, paths):

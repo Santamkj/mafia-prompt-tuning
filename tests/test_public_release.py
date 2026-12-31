@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from tuning.git_release import verify_commit
-from tuning.release import PUBLIC_MANIFEST_PATH, validate_patch
+from tuning.release import PUBLIC_MANIFEST_PATH, prepare_public_release, validate_patch
 
 
 class PublicManifestTests(TestCase):
@@ -33,6 +33,21 @@ class PublicManifestTests(TestCase):
         altered["defaults"]["en"].update(version="fixture-en-1-vote1", rule="verify_own_vote")
         with self.assertRaisesRegex(ValueError, "selected language"):
             validate_patch(self.baseline, altered, "ko", "fixture-ko-1-vote1", [PUBLIC_MANIFEST_PATH])
+
+    def test_builds_the_same_manifest_for_each_language_without_touching_the_active_selection(self):
+        for language in ("ko", "en"):
+            with self.subTest(language=language):
+                base = f"fixture-{language}-1"
+                sibling = "en" if language == "ko" else "ko"
+                proposed, evidence = prepare_public_release(self.baseline, language, base)
+                self.assertEqual(evidence, validate_patch(self.baseline, proposed, language,
+                                                         base + "-vote1", [PUBLIC_MANIFEST_PATH]))
+                self.assertEqual(proposed["defaults"][sibling], self.baseline["defaults"][sibling])
+                self.assertIsNone(self.baseline["defaults"][language]["rule"])
+                with self.assertRaisesRegex(ValueError, "approved rule once"):
+                    prepare_public_release(proposed, language, evidence["candidate_version"])
+                with self.assertRaisesRegex(ValueError, "approved rule once"):
+                    prepare_public_release(self.baseline, language, "fixture-stale")
 
     def test_real_git_manifest_rollback_restores_one_language_from_the_previous_commit(self):
         with TemporaryDirectory() as directory:

@@ -82,4 +82,6 @@ PR 검사에서는 `python -m tuning.git_release --repository <체크아웃> --b
 
 공개 사이트의 `mafia-simulation/prompt-release.json`으로 승인된 규칙을 선택할 수 있습니다. 팩 버전과 규칙 이름만 담고 실제 지시 문구는 서버에 고정합니다. 웹 페이지에서 이 파일이 게시된 뒤 서버에서 새로 읽을 때까지 기존 버전이 적용될 수 있습니다. 새 게임에서 실제로 적용된 버전·지문이 예상값과 일치해야 큐 확인을 진행합니다.
 
+`python -m tuning.prepare_release --base <현재-발행-파일> --base-version <현재-기본-버전> --language ko --out <새-후보-파일>`은 해당 언어의 현재 버전이 일치하는 경우에만 승인된 규칙을 담은 후보 파일을 만듭니다. 동일한 규칙의 중복 적용과 기존 파일 덮어쓰기를 거부합니다. 후보 파일은 다음 단계에서 지문과 커밋 범위를 검증합니다.
+
 게시 전에는 `dotnet run --project tools/prompt-preview -c Release "-p:MafiaSourceRoot=<배포한-webBuild-소스-루트>" -- <기본-팩-JSON> <발행-파일-JSON>`으로 예상 지문을 계산합니다. 실제 배포에 사용한 서버의 검증·지문 코드를 사용하며, 두 로컬 파일만 읽습니다. 출력은 언어별 버전·지문으로 제한합니다.
