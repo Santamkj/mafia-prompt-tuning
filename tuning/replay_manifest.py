@@ -32,15 +32,16 @@ def _identity(rendered, language, expected_version):
     return {"version": expected_version, "fingerprint": fingerprint}
 
 
-def render_manifest(renderer, catalog, manifest, language):
+def render_manifest(renderer, catalog, manifest, language, *, fixtures=None):
+    fixtures = SCENES_BY_LANGUAGE[language] if fixtures is None else fixtures
     fixtures = [{"id": scene, "day": day, "record": record, "question": question}
-                for scene, day, record, question in SCENES_BY_LANGUAGE[language]]
+                for scene, day, record, question in fixtures]
     request = json.dumps({"language": language, "scenes": fixtures}).encode("utf-8")
     return json.loads(checked_process(["dotnet", str(renderer), str(catalog), str(manifest), "--replay-action"],
                                       request))
 
 
-def compare_actions(baseline, candidate, language, evidence):
+def compare_actions(baseline, candidate, language, evidence, *, fixtures=None):
     first = _identity(baseline, language, evidence["base_version"])
     second = _identity(candidate, language, evidence["candidate_version"])
     if first["fingerprint"] == second["fingerprint"]:
@@ -49,7 +50,7 @@ def compare_actions(baseline, candidate, language, evidence):
     if not isinstance(system, str) or not system.strip() or system != candidate.get("system"):
         raise ValueError("The candidate may not change the system prompt.")
 
-    cases = {scene[0] for scene in SCENES_BY_LANGUAGE[language]}
+    cases = {scene[0] for scene in (SCENES_BY_LANGUAGE[language] if fixtures is None else fixtures)}
     base_tasks, next_tasks = baseline.get("scenes"), candidate.get("scenes")
     if (not isinstance(base_tasks, dict) or not isinstance(next_tasks, dict)
             or base_tasks.keys() != cases or next_tasks.keys() != cases):
@@ -91,14 +92,15 @@ def screen_quality(quality):
     return {"decision": "broader_evaluation", "reason": "synthetic_screen_passed"}
 
 
-def score_actions(baseline, candidate, language, benchmark_root, port):
+def score_actions(baseline, candidate, language, benchmark_root, port, *, fixtures=None):
     os.environ["NO_PROXY"] = "127.0.0.1,localhost"
     url = f"http://127.0.0.1:{port}"
-    installed = {model["name"]: model["digest"] for model in ollama_json(url, "/api/tags")["models"]}
+    installed = {model["name"]: model["digest"] for model in ollama_json(url, "/api/tags")["models"]
+                 if not model.get("remote_model") and not model.get("remote_host")}
     if not all(installed.get(model) for model in (GENERATOR, JUDGE)):
         raise ValueError("Install the designated local generator and judge before scoring.")
     benchmark, benchmark_digest = load_benchmark(benchmark_root)
-    fixtures = SCENES_BY_LANGUAGE[language]
+    fixtures = SCENES_BY_LANGUAGE[language] if fixtures is None else fixtures
     packs = {"baseline": baseline, "candidate": candidate}
     answers = {}
     order = random.Random(813)
@@ -139,7 +141,8 @@ def score_actions(baseline, candidate, language, benchmark_root, port):
         counts[label] = len(scored)
         means[label] = ({axis: round(mean(row[axis] for row in scored), 3) for axis in DIMENSIONS}
                         if len(scored) == len(fixtures) else None)
-    report = {"scope": "three_synthetic_scenes", "benchmark_revision": BENCHMARK_REVISION,
+    report = {"scope": "three_synthetic_scenes" if len(fixtures) == 3 else "expanded_synthetic_scenes",
+            "benchmark_revision": BENCHMARK_REVISION,
             "benchmark_sha256": benchmark_digest, "models": {model: installed[model] for model in (GENERATOR, JUDGE)},
             "local_generation_calls": len(fixtures) * len(packs),
             "local_judge_calls": sum(answer is not None for pair in answers.values() for answer in pair.values()),

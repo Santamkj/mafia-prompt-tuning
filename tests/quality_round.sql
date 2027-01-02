@@ -1,8 +1,15 @@
 BEGIN;
 
 CREATE ROLE fixture_quality_worker;
+CREATE ROLE fixture_quality_approver;
+CREATE ROLE fixture_quality_publisher;
 GRANT USAGE ON SCHEMA mafia_queue TO fixture_quality_worker;
 GRANT EXECUTE ON FUNCTION mafia_queue.lease_quality_round(uuid,text,text,text,text,text[]) TO fixture_quality_worker;
+GRANT USAGE ON SCHEMA mafia_queue TO fixture_quality_approver, fixture_quality_publisher;
+GRANT EXECUTE ON FUNCTION mafia_queue.read_quality_candidate_round(uuid),
+    mafia_queue.approve_quality_candidate(uuid,text,text,text,text,text,text,text) TO fixture_quality_approver;
+GRANT EXECUTE ON FUNCTION mafia_queue.record_bound_publication(uuid,text,text,text,text,text,text,text)
+    TO fixture_quality_publisher;
 
 -- Stable commands and game UUIDs below are generated test fixtures.
 CREATE TEMP TABLE quality_cases ON COMMIT DROP AS
@@ -83,10 +90,18 @@ DECLARE
     base CONSTANT text := 'v1-' || repeat('a',64);
     candidate CONSTANT text := 'v1-' || repeat('e',64);
     release_sha CONSTANT text := repeat('d',40);
+    next_version CONSTANT text := 'fixture-default-v12-vote1';
     test_digest bytea := decode(repeat('01',32),'hex');
     withdrawal record;
     replacement_ids text[] := (SELECT array_agg(sample) FROM quality_sample_ids WHERE i BETWEEN 2 AND 11);
 BEGIN
+    IF has_function_privilege('fixture_quality_publisher',
+           'mafia_queue.approve_quality_candidate(uuid,text,text,text,text,text,text,text)', 'EXECUTE')
+       OR has_function_privilege('fixture_quality_approver',
+           'mafia_queue.record_bound_publication(uuid,text,text,text,text,text,text,text)', 'EXECUTE')
+       OR has_table_privilege('fixture_quality_publisher','mafia_queue.quality_candidate','UPDATE') THEN
+        RAISE EXCEPTION 'Quality review and publication privileges have not been separated';
+    END IF;
     IF (SELECT count(*) FROM mafia_queue.batch WHERE round_id = round_a AND state = 'pending') <> 10
        OR EXISTS (SELECT FROM mafia_queue.batch AS b JOIN quality_cases AS q ON q.batch_id = b.id
                             WHERE q.i > 10 AND b.round_id IS NOT NULL) THEN
@@ -97,7 +112,9 @@ BEGIN
     IF NOT mafia_queue.revoke_consent(withdrawal.batch_id,withdrawal.game_id,test_digest) THEN
         RAISE EXCEPTION 'Synthetic consent could not be withdrawn';
     END IF;
-    IF mafia_queue.record_bound_publication(round_a,'ko','fixture-default-v12',base,'fixture-next',
+    IF mafia_queue.approve_quality_candidate(round_a,'ko','fixture-default-v12',base,next_version,
+            candidate,repeat('c',40),release_sha)
+       OR mafia_queue.record_bound_publication(round_a,'ko','fixture-default-v12',base,next_version,
             candidate,repeat('c',40),release_sha) THEN
         RAISE EXCEPTION 'Withdrawal did not invalidate the scored round';
     END IF;
@@ -105,15 +122,33 @@ BEGIN
     IF NOT mafia_queue.lease_quality_round(round_b,'ko','fixture-default-v12',base,'day',replacement_ids) THEN
         RAISE EXCEPTION 'Synthetic replacement evaluation did not lease the exact games';
     END IF;
-    IF NOT mafia_queue.record_bound_publication(round_b,'ko','fixture-default-v12',base,'fixture-next',
+    IF mafia_queue.record_bound_publication(round_b,'ko','fixture-default-v12',base,next_version,
+            candidate,repeat('c',40),release_sha) THEN
+        RAISE EXCEPTION 'An unreviewed quality candidate could be published';
+    END IF;
+    IF NOT mafia_queue.approve_quality_candidate(round_b,'ko','fixture-default-v12',base,next_version,
+            candidate,repeat('c',40),release_sha) THEN
+        RAISE EXCEPTION 'The evaluated exact candidate could not be approved';
+    END IF;
+    IF NOT mafia_queue.approve_quality_candidate(round_b,'ko','fixture-default-v12',base,next_version,
+            candidate,repeat('c',40),release_sha)
+       OR mafia_queue.approve_quality_candidate(round_b,'ko','fixture-default-v12',base,next_version,
+            candidate,repeat('c',40),repeat('f',40))
+       OR mafia_queue.record_bound_publication(round_b,'ko','fixture-default-v12',base,next_version,
+            candidate,repeat('c',40),repeat('f',40))
+       OR mafia_queue.record_bound_publication(round_b,'ko','fixture-default-v12',base,next_version,
+            'v1-' || repeat('2',64),repeat('c',40),release_sha) THEN
+        RAISE EXCEPTION 'Approval did not bind the fingerprint and exact commit';
+    END IF;
+    IF NOT mafia_queue.record_bound_publication(round_b,'ko','fixture-default-v12',base,next_version,
             candidate,repeat('c',40),release_sha) THEN
         RAISE EXCEPTION 'Synthetic replacement evaluation could not bind publication';
     END IF;
     IF (SELECT count(*) FROM mafia_queue.batch WHERE state = 'consumed') <> 0
-       OR mafia_queue.confirm_bound_publication(round_b,'ko','fixture-next',candidate,repeat('a',40)) THEN
+       OR mafia_queue.confirm_bound_publication(round_b,'ko',next_version,candidate,repeat('a',40)) THEN
         RAISE EXCEPTION 'A pending or unrelated release cleared the evaluated sample';
     END IF;
-    IF NOT mafia_queue.confirm_bound_publication(round_b,'ko','fixture-next',candidate,release_sha) THEN
+    IF NOT mafia_queue.confirm_bound_publication(round_b,'ko',next_version,candidate,release_sha) THEN
         RAISE EXCEPTION 'The synthetic published version could not confirm the exact cohort';
     END IF;
     IF (SELECT count(*) FROM mafia_queue.batch WHERE state = 'consumed' AND payload IS NULL) <> 10
