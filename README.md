@@ -184,4 +184,13 @@ $roundId | python -m tuning.quality_publish --repository <웹-게시-저장소> 
 $roundId | python -m tuning.rollback_draft --repository <웹-게시-저장소>
 ```
 
-공개 브랜치에 해당 회차의 발행이 남아 있을 때만, 발행 직전의 언어 설정을 되돌리는 후보를 로컬에 만듭니다. 다른 언어는 현재 공개 브랜치의 설정을 사용합니다. 적용 확인을 기다리는 발행이라면 실제 롤백 게시 전에 발행 역할로 해당 회차를 취소합니다. 롤백 후보가 공개된 뒤에는 `tuning.publication_proof --restore-from`으로 새 게임의 기본 팩을 확인합니다.
+공개 브랜치에 해당 회차의 발행이 남아 있을 때만, 발행 직전의 언어 설정을 되돌리는 후보를 로컬에 만듭니다. 다른 언어는 현재 공개 브랜치의 설정을 사용합니다.
+
+실제 게시에는 `sql/011-fence-bound-rollback.sql`과 `read_bound_rollback(uuid)`, `fence_bound_rollback(uuid,text,text)` 실행 권한을 갖는 별도 롤백 계정이 필요합니다. 첫 명령은 게시 가능 여부를 확인합니다. 두 번째 명령은 검증한 프롬프트 파일의 롤백만 게시합니다.
+
+```powershell
+$roundId | python -m tuning.rollback_publish --repository <웹-게시-저장소> --commit <롤백-후보-커밋>
+$roundId | python -m tuning.rollback_publish --repository <웹-게시-저장소> --commit <롤백-후보-커밋> --apply
+```
+
+적용 확인을 기다리던 회차는 푸시 전에 취소되어 유효한 자료가 대기열로 돌아갑니다. 새 공개 게임에서 이전 기본 팩의 버전과 지문을 확인하면 `rolled_back`을 반환합니다. Pages 반영이 진행 중이면 같은 커밋으로 상태를 다시 확인할 수 있습니다. 이 명령은 회차 Clear를 실행하지 않습니다.
