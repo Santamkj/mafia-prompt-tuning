@@ -51,6 +51,21 @@ python -m tuning.local_quality compare --language ko --baseline "$env:TEMP/basel
 
 제출 후 14일이 지난 기록은 평가에서 제외되며 예약 작업 또는 다음 큐 처리에서 본문이 지워집니다. 만료된 자료가 포함된 진행 중 회차는 취소되고, 아직 유효한 동반 자료는 다음 평가를 위해 대기열로 돌아갑니다. 예약 작업이 마지막으로 성공한 뒤 2시간이 지나면 신규 제출이 보류됩니다. 기존 제출은 같은 세션에서 확인하거나 철회 코드로 철회할 수 있습니다.
 
+### 비공개 운영 연결 검사
+
+`sql/012-operational-readiness.sql`까지 적용한 뒤 비공개 작업 환경에서 `python -m tuning.operational_readiness`를 실행합니다. 아래 연결값은 TLS 서버 인증서를 검증할 수 있는 PostgreSQL 연결 문자열을 사용합니다. 검사 명령은 한 DB의 서로 다른 로그인 6개인지, 각 계정의 실행 권한이 정해진 범위인지, 예약 정리가 최근에 성공했는지 확인합니다. DB와 계정의 실제 식별값이나 접속 문자열은 출력하지 않습니다.
+
+| 역할 | 연결값 | 업무별 실행 권한 |
+|---|---|---|
+| 제출 | `MAFIA_TUNING_INTAKE_DATABASE_URL` | `issue_consent`, `accept_batch`, `revoke_consent` |
+| 정리 | `MAFIA_TUNING_MAINTENANCE_DATABASE_URL` | `run_queue_retention` |
+| 평가 | `MAFIA_TUNING_EVALUATION_DATABASE_URL` | `lease_quality_round`, `read_quality_candidate_round`, `approve_quality_candidate` |
+| 발행 | `MAFIA_TUNING_PUBLISH_DATABASE_URL` | `read_quality_release`, `record_bound_publication` |
+| 적용 확인 | `MAFIA_TUNING_ACTIVATION_DATABASE_URL` | `read_bound_publication`, `confirm_bound_publication` |
+| 롤백 | `MAFIA_TUNING_ROLLBACK_DATABASE_URL` | `read_rollback_publication`, `read_bound_rollback`, `fence_bound_rollback` |
+
+여섯 역할 모두 `mafia_queue` 스키마 `USAGE`와 `check_operational_role(text)`, `read_operational_identity()` 실행 권한을 사용합니다. 평가·발행·적용 확인·롤백 명령을 개별 실행할 때는 해당 역할의 연결값을 그 프로세스의 `MAFIA_TUNING_DATABASE_URL`로 전달합니다.
+
 ### 채점한 게임을 비공개 회차에 연결
 
 `sql/006-lease-scored-round.sql`은 이전 마이그레이션 001~005를 마친 비공개 큐에서 적용합니다. 대화 품질 평가와 별도로 웹 게임의 평가 제출에도 동의한 게임이 대상입니다. 현재 회차에서 실제 채점에 반영된 완주 게임 10~12판의 가명 ID를 같은 언어·기본 버전·지문으로 대조합니다. 한 판이라도 제출을 철회했거나 만료됐거나 다른 회차에서 사용 중이면 전체 묶음이 대기 상태를 유지합니다. 실험 팩과 기준·이전 회차는 이번 Clear 대상에 포함하지 않습니다.

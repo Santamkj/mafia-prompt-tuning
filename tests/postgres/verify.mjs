@@ -14,10 +14,12 @@ const migrations = [
   "009-sweep-queue-retention.sql",
   "010-read-rollback-publication.sql",
   "011-fence-bound-rollback.sql",
+  "012-operational-readiness.sql",
 ];
 const fixtures = [
   "free_budget.sql", "round_activation.sql", "quality_round.sql", "queue_retention.sql",
   "rollback_draft.sql", "rollback_publish.sql",
+  "operational_readiness.sql",
 ];
 const db = new PGlite();
 try {
