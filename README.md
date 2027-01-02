@@ -147,6 +147,14 @@ PR 검사에서는 `python -m tuning.git_release --repository <체크아웃> --b
 
 `sql/007-approve-quality-candidate.sql`은 대화 품질로 잠근 회차에서 승인한 후보의 버전·지문·Git 커밋·부모 커밋을 발행과 연결합니다. 평가자에게는 `read_quality_candidate_round(uuid)`와 `approve_quality_candidate(uuid,text,text,text,text,text,text,text)` 실행 권한을 부여하고 발행자와 분리합니다. 대화 원문과 채점 근거는 승인 테이블에 저장하지 않습니다.
 
+아래 명령은 잠근 회차의 기본 팩이 공개 웹의 새 세션에서도 실제로 적용되는 것을 확인하고, 해당 언어에 허용된 프롬프트 변경으로 후보 커밋을 만듭니다. 현재 체크아웃과 스테이징을 그대로 두고 로컬 후보 브랜치에만 저장합니다. 같은 기준 커밋과 언어로 다시 실행하면 같은 후보를 사용합니다.
+
+```powershell
+$roundId | python -m tuning.quality_draft --repository <웹-게시-저장소>
+```
+
+후보 준비 결과의 `parent`, `commit`, `version`을 아래 검사에 전달합니다.
+
 ```powershell
 $roundId | python -m tuning.quality_candidate --repository <웹-게시-저장소> --parent <현재-main-커밋> `
   --commit <발행-파일만-수정한-후보-커밋> --version <후보-버전> `
@@ -167,3 +175,13 @@ $roundId | python -m tuning.quality_publish --repository <웹-게시-저장소> 
 ```
 
 첫 번째 명령은 게시 가능 여부를 확인합니다. 두 번째 명령은 승인한 직계 자식 커밋을 `Santamkj/ProjectArchive.github.io`의 `main`에만 반영합니다. 발행 파일의 변경 범위와 원격 부모 커밋을 다시 확인하고, 푸시 직전 회차의 철회와 만료를 검사합니다. 네트워크 응답을 잃은 경우에는 공개 브랜치에서 해당 커밋을 확인합니다. 기록을 비우는 작업은 별도 적용 확인 명령에서 수행합니다.
+
+### 한 언어만 복구하는 롤백 후보
+
+`sql/010-read-rollback-publication.sql`을 적용한 운영 DB의 롤백 조회 계정에는 스키마 `USAGE`와 `read_rollback_publication(uuid)` 실행 권한을 부여합니다. 이미 발행된 후보는 동의 철회로 평가 회차가 취소된 뒤에도 연결된 커밋으로 조회할 수 있습니다.
+
+```powershell
+$roundId | python -m tuning.rollback_draft --repository <웹-게시-저장소>
+```
+
+공개 브랜치에 해당 회차의 발행이 남아 있을 때만, 발행 직전의 언어 설정을 되돌리는 후보를 로컬에 만듭니다. 다른 언어는 현재 공개 브랜치의 설정을 사용합니다. 적용 확인을 기다리는 발행이라면 실제 롤백 게시 전에 발행 역할로 해당 회차를 취소합니다. 롤백 후보가 공개된 뒤에는 `tuning.publication_proof --restore-from`으로 새 게임의 기본 팩을 확인합니다.
