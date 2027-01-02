@@ -34,7 +34,9 @@ def _require_commit(root, object_id):
 
 def _pack(root, object_id, path):
     object_name = f"{object_id}:{path}"
-    if _git(root, "cat-file", "-t", object_name).strip() != b"blob":
+    item = _git(root, "ls-tree", "-z", object_id, "--", path)
+    entry = rb"100644 blob [0-9a-f]+\t" + re.escape(path.encode("utf-8")) + rb"\x00"
+    if not re.fullmatch(entry, item):
         raise ValueError("The prompt pack must be a regular Git blob.")
     size = int(_git(root, "cat-file", "-s", object_name))
     limit = MANIFEST_MAX_BYTES if path == PUBLIC_MANIFEST_PATH else MAX_PACK_BYTES
@@ -89,6 +91,25 @@ def verify_commit(root, baseline, proposed, language, expected_version, *, resto
         result = {"language": language, "base_version": active["version"],
                   "candidate_version": expected_version, "path": path, "restore_from": restore_from}
     return {**result, "base_commit": baseline, "proposed_commit": proposed}
+
+
+def uninterrupted_selection(root, release, head, language):
+    """Reject a release that never reached main, or was rolled back and later reselected."""
+    _require_commit(root, release)
+    _require_commit(root, head)
+    # Follow the commits actually published on main, including the results of merges.
+    since_release = (head, "^" + release)
+    history = _git(root, "rev-list", "--first-parent", *since_release).decode("ascii").split()
+    if head != release and (not history or
+                            _git(root, "rev-parse", history[-1] + "^1").strip() != release.encode("ascii")):
+        raise ValueError("The release is missing from the first-parent publishing history.")
+    selected = public_selection(_pack(root, release, PUBLIC_MANIFEST_PATH), language)
+    changes = _git(root, "rev-list", "--first-parent", "--full-history", *since_release, "--",
+                   PUBLIC_MANIFEST_PATH).decode("ascii").split()
+    for commit in changes:
+        if public_selection(_pack(root, commit, PUBLIC_MANIFEST_PATH), language) != selected:
+            raise ValueError("The requested language was changed or rolled back after this release.")
+    return selected
 
 
 def main():

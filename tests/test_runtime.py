@@ -92,3 +92,12 @@ class RuntimeProofTests(TestCase):
         with self.assertRaisesRegex(ValueError, "changed during verification"):
             verify_published("ko", self.version, self.fingerprint)
         self.assertEqual(request.call_args.kwargs["method"], "DELETE")
+
+    @patch("tuning.runtime._manifest_selection")
+    @patch("tuning.runtime._request")
+    def test_pages_must_match_the_approved_selection_before_starting_a_game(self, request, selection):
+        approved = {"base_version": "fixture", "version": self.version, "rule": "fixture"}
+        selection.return_value = {**approved, "base_version": "different"}
+        with self.assertRaisesRegex(ValueError, "approved Git release"):
+            verify_published("ko", self.version, self.fingerprint, expected_selection=approved)
+        request.assert_not_called()

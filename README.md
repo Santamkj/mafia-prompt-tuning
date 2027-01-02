@@ -87,6 +87,13 @@ PR 검사에서는 `python -m tuning.git_release --repository <체크아웃> --b
 게시 전에는 `dotnet run --project tools/prompt-preview -c Release "-p:MafiaSourceRoot=<배포한-webBuild-소스-루트>" -- <기본-팩-JSON> <발행-파일-JSON>`으로 예상 지문을 계산합니다. 실제 배포에 사용한 서버의 검증·지문 코드를 사용하며, 두 로컬 파일만 읽습니다. 출력은 언어별 버전·지문으로 제한합니다.
 
 
+### 운영 회차를 비우기 전 발행 확인
+
+`python -m tuning.publication_proof --repository <웹-게시-저장소-체크아웃> --baseline <발행-커밋의-부모-SHA> --proposed <승인한-발행-커밋-SHA> --language ko --version <승인-버전> --fingerprint <승인-지문>`으로 운영 적용을 확인합니다. 체크아웃에는 현재 공개 저장소 main부터 발행 커밋까지의 이력이 있어야 합니다. 이 명령은 발행 파일 하나만 바뀌었는지를 검사하고, 승인 커밋이 실제 게시 브랜치 이력에 있으며 같은 언어에서 중간에 롤백되지 않았는지 확인합니다. Pages의 선택과 새 게임의 기본 팩이 일치하고 검사 전후 게시 브랜치가 같을 때만 결과를 반환합니다.
+
+`--restore-from`으로 실행한 결과는 `operation: rollback`으로 표시합니다. 운영 워커는 승인 상태와 버전·지문을 보관한 회차에서 현재 `release` 확인을 얻었을 때만 그 회차의 Clear를 시도합니다. 이 명령은 큐 변경이나 권한 부여 없이 공개 읽기와 무료 검증용 세션만 사용합니다.
+
+
 ### 발행 후보의 실제 대화 입력 비교
 
 `python -m tuning.replay_manifest --renderer <PromptPreview.dll> --catalog <운영-기본-팩> --baseline <현재-발행-파일> --candidate <후보-발행-파일> --language ko --version <후보-버전>`은 참가자가 NPC에 말을 거는 세 가지 합성 장면에서 서비스와 같은 프롬프트를 렌더링합니다. 공개 투표 대상, 기권, 기록 없음에 대해 장면·공개 기억·시스템 프롬프트를 고정합니다. 두 팩 사이에 허용한 대화 지침 한 문장과 그 경계의 공백만 달라지는지 확인하고, 결과에는 두 실제 팩의 버전과 지문, 장면별 입력 지문을 출력합니다.

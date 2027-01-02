@@ -109,12 +109,14 @@ def verify(language, version, fingerprint):
             "source": "default", "new_session_verified": True}
 
 
-def verify_published(language, version, fingerprint):
+def verify_published(language, version, fingerprint, *, expected_selection=None):
     if language not in {"ko", "en"}:
         raise ValueError("Invalid expected language.")
     selected = _manifest_selection(language)
     if selected["version"] != version:
         raise ValueError("Pages has not published the requested version.")
+    if expected_selection is not None and selected != expected_selection:
+        raise ValueError("The Pages selection differs from the approved Git release.")
     health = _request("/health", require_no_store=False)
     if health.get("status") != "ok" or health.get("prompt_release") != "published":
         raise ValueError("Render has not loaded a valid public update file.")
