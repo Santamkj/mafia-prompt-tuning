@@ -8,7 +8,8 @@ GRANT EXECUTE ON FUNCTION mafia_queue.lease_quality_round(uuid,text,text,text,te
 GRANT USAGE ON SCHEMA mafia_queue TO fixture_quality_approver, fixture_quality_publisher;
 GRANT EXECUTE ON FUNCTION mafia_queue.read_quality_candidate_round(uuid),
     mafia_queue.approve_quality_candidate(uuid,text,text,text,text,text,text,text) TO fixture_quality_approver;
-GRANT EXECUTE ON FUNCTION mafia_queue.record_bound_publication(uuid,text,text,text,text,text,text,text)
+GRANT EXECUTE ON FUNCTION mafia_queue.record_bound_publication(uuid,text,text,text,text,text,text,text),
+    mafia_queue.read_quality_release(uuid,boolean)
     TO fixture_quality_publisher;
 
 -- Stable commands and game UUIDs below are generated test fixtures.
@@ -122,6 +123,9 @@ BEGIN
     IF NOT mafia_queue.lease_quality_round(round_b,'ko','fixture-default-v12',base,'day',replacement_ids) THEN
         RAISE EXCEPTION 'Synthetic replacement evaluation did not lease the exact games';
     END IF;
+    IF EXISTS (SELECT FROM mafia_queue.read_quality_release(round_b,false)) THEN
+        RAISE EXCEPTION 'Unapproved quality candidate was visible to publication';
+    END IF;
     IF mafia_queue.record_bound_publication(round_b,'ko','fixture-default-v12',base,next_version,
             candidate,repeat('c',40),release_sha) THEN
         RAISE EXCEPTION 'An unreviewed quality candidate could be published';
@@ -129,6 +133,10 @@ BEGIN
     IF NOT mafia_queue.approve_quality_candidate(round_b,'ko','fixture-default-v12',base,next_version,
             candidate,repeat('c',40),release_sha) THEN
         RAISE EXCEPTION 'The evaluated exact candidate could not be approved';
+    END IF;
+    IF NOT EXISTS (SELECT FROM mafia_queue.read_quality_release(round_b,false) WHERE state = 'leased')
+       OR EXISTS (SELECT FROM mafia_queue.read_quality_release(round_b,true)) THEN
+        RAISE EXCEPTION 'A candidate must be bound before claiming the push fence';
     END IF;
     IF NOT mafia_queue.approve_quality_candidate(round_b,'ko','fixture-default-v12',base,next_version,
             candidate,repeat('c',40),release_sha)
@@ -143,6 +151,12 @@ BEGIN
     IF NOT mafia_queue.record_bound_publication(round_b,'ko','fixture-default-v12',base,next_version,
             candidate,repeat('c',40),release_sha) THEN
         RAISE EXCEPTION 'Synthetic replacement evaluation could not bind publication';
+    END IF;
+    IF NOT EXISTS (
+        SELECT FROM mafia_queue.read_quality_release(round_b,true)
+        WHERE state = 'published' AND candidate_commit = release_sha AND parent_commit = repeat('c',40)
+    ) THEN
+        RAISE EXCEPTION 'Only the bound Git commit should be available to the fenced publisher';
     END IF;
     IF (SELECT count(*) FROM mafia_queue.batch WHERE state = 'consumed') <> 0
        OR mafia_queue.confirm_bound_publication(round_b,'ko',next_version,candidate,repeat('a',40)) THEN

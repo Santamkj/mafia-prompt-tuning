@@ -148,3 +148,14 @@ $roundId | python -m tuning.quality_candidate --repository <웹-게시-저장소
 서비스에서 쓰는 기본 팩과 발행 파일을 해당 Git 커밋에서 읽어 검사합니다. 낮 대화의 투표 대상·기권·기록 없음 사례를 직접 질문과 후속 질문에서 각각 비교합니다. 후보는 해당 언어 6개 장면에서 투표 사실을 모두 맞히고 각 질문 유형의 품질 항목 평균이 하락하지 않으며, 전체에서 한 항목 이상 0.3점 이상 개선되어야 합니다. 로컬 모델을 사용하며, 토론 회차에는 이 낮 대화 후보를 적용하지 않습니다.
 
 검사 전후 공개 `main`이 평가한 부모 커밋과 일치해야 하며, 승인 거래에서도 회차의 만료와 철회를 확인합니다. 이 명령은 승인 여부만 기록합니다. 실제 발행에는 별도 발행 역할과 해당 승인 커밋이 필요하고, Clear에는 새 공개 세션이 그 팩을 읽었다는 확인이 추가로 필요합니다.
+
+### 승인 커밋 발행
+
+`sql/008-read-quality-release.sql`을 적용한 비공개 큐의 발행 계정에는 스키마 `USAGE`, `read_quality_release(uuid,boolean)`, `record_bound_publication(uuid,text,text,text,text,text,text,text)` 실행 권한을 부여합니다. 이 계정은 승인 정보만 읽으며, 평가 승인과 Clear는 별도의 계정이 담당합니다.
+
+```powershell
+$roundId | python -m tuning.quality_publish --repository <웹-게시-저장소>
+$roundId | python -m tuning.quality_publish --repository <웹-게시-저장소> --apply
+```
+
+첫 번째 명령은 게시 가능 여부를 확인합니다. 두 번째 명령은 승인한 직계 자식 커밋을 `Santamkj/ProjectArchive.github.io`의 `main`에만 반영합니다. 발행 파일의 변경 범위와 원격 부모 커밋을 다시 확인하고, 푸시 직전 회차의 철회와 만료를 검사합니다. 네트워크 응답을 잃은 경우에는 공개 브랜치에서 해당 커밋을 확인합니다. 기록을 비우는 작업은 별도 적용 확인 명령에서 수행합니다.
