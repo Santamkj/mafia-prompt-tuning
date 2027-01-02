@@ -28,6 +28,10 @@ def _private_id(value):
     return isinstance(value, str) and re.fullmatch(r"journal-(?:round-)?[a-f0-9]{24}(?:-entry-[1-9][0-9]{0,3})?", value) is not None
 
 
+def valid_score(item):
+    return not item["error"] and all(type(score) is int and 1 <= score <= 5 for score in item["ratings"].values())
+
+
 def _score_game(game, cohort, valid_id, annotator):
     _shape(game, {"game_id", "complete", "expected_items", "annotation"}, "game")
     game_id = game["game_id"]
@@ -57,7 +61,7 @@ def _score_game(game, cohort, valid_id, annotator):
         remaining.remove(item_id)
         ratings = item["ratings"]
         _shape(ratings, set(DIMENSIONS), "ratings")
-        if not item["error"] and all(type(score) is int and 1 <= score <= 5 for score in ratings.values()):
+        if valid_score(item):
             valid.append(ratings)
     return len(expected), valid
 

@@ -43,6 +43,19 @@ python -m tuning.local_quality compare --language ko --baseline "$env:TEMP/basel
 
 비교에는 기준 회차와 연속 두 회차가 필요합니다. 게임을 중복 사용할 수 없고, 언어·페이즈·게임 모델·룰셋·프롬프트 버전과 지문·평가 모델이 같아야 합니다. 한 회차당 완주 채점 10판과 95% 유효 점수를 기준으로 피드백 여부를 판단합니다. 실험 팩은 `--source experiment --default-fingerprint <기본-팩-지문>`으로 분리해 평가합니다. 이 명령의 결과는 평가 판단까지이며 운영 프롬프트 발행과 큐 정리는 별도 검증을 거칩니다.
 
+### 채점한 게임을 비공개 회차에 연결
+
+`sql/006-lease-scored-round.sql`은 이전 마이그레이션 001~005를 마친 비공개 큐에서 적용합니다. 대화 품질 평가와 별도로 웹 게임의 평가 제출에도 동의한 게임이 대상입니다. 현재 회차에서 실제 채점에 반영된 완주 게임 10~12판의 가명 ID를 같은 언어·기본 버전·지문으로 대조합니다. 한 판이라도 제출을 철회했거나 만료됐거나 다른 회차에서 사용 중이면 전체 묶음이 대기 상태를 유지합니다. 실험 팩과 기준·이전 회차는 이번 Clear 대상에 포함하지 않습니다.
+
+비공개 실행 환경에 Psycopg와 `MAFIA_TUNING_DATABASE_URL`을 설정합니다. 전용 평가 계정에는 스키마 `USAGE`와 `lease_quality_round(uuid,text,text,text,text,text[])` 실행 권한만 부여합니다. 회차 UUID는 표준 입력으로 전달하며, 동의 게임의 식별값이나 점수는 콘솔에 출력하지 않습니다.
+
+```powershell
+$roundId | python -m tuning.quality_round --language ko --baseline "$env:TEMP/baseline-scores.json" `
+  --previous "$env:TEMP/previous-scores.json" --current "$env:TEMP/current-scores.json"
+```
+
+반복 하락 기준을 통과한 회차만 잠급니다. 프롬프트 후보의 품질 검증, 발행 커밋 등록, 새 게임의 적용 확인을 거쳐야 해당 회차를 비울 수 있습니다. `tests/quality_round.sql`은 임시 PostgreSQL에서 권한, 중복 실행, 실험 팩과 타 언어 자료 제외, 철회 후 재평가, Clear 범위를 검사합니다.
+
 ## 로컬 모델로 후보 응답 비교
 
 Python에 PyYAML이 설치되어 있어야 하고, .NET 10 SDK와 원본 게임의 체크아웃이 필요합니다. 원본 저장소에서 실제 `PromptFactory`와 고정 커밋의 벤치마크 채점기를 읽습니다. 로컬 Ollama에 `qwen2.5:latest`와 `llama3.1:latest`가 있어야 합니다.

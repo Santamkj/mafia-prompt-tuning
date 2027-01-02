@@ -178,6 +178,17 @@ def run(args):
     return {"status": "scored_round", "sampled_games": len(round_result["games"])}
 
 
+def load_local_rounds(paths):
+    rounds = {}
+    for name in ("baseline", "previous", "current"):
+        with private_path(getattr(paths, name)).open("rb") as handle:
+            raw = handle.read(64 * 1024 + 1)
+        if len(raw) > 64 * 1024:
+            raise ValueError("A private score round exceeded the size limit.")
+        rounds[name] = json.loads(raw)
+    return rounds
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
@@ -206,14 +217,7 @@ def main():
         if args.mode == "score":
             result = run(args)
         else:
-            rounds = {}
-            for name in ("baseline", "previous", "current"):
-                with private_path(getattr(args, name)).open("rb") as handle:
-                    raw = handle.read(64 * 1024 + 1)
-                if len(raw) > 64 * 1024:
-                    raise ValueError("A private score round exceeded the size limit.")
-                rounds[name] = json.loads(raw)
-            result = evaluate_local_feedback(rounds, args.language)
+            result = evaluate_local_feedback(load_local_rounds(args), args.language)
         print(json.dumps(result, ensure_ascii=True))
     except Exception as error:
         raise SystemExit(f"Private quality evaluation stopped ({type(error).__name__}).") from None
