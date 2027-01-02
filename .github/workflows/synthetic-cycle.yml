@@ -63,3 +63,30 @@ jobs:
               printf '```\n\n'
             } >> "$GITHUB_STEP_SUMMARY"
           done
+
+  session-activation:
+    if: github.repository == 'Santamkj/mafia-prompt-tuning' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the synthetic activation runner
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the pinned local web fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Santamkj/ProjectArchive.github.io
+          ref: 8737a592019dc8d29306af93bf94879eaa806ccc
+          path: web-fixture
+          persist-credentials: false
+          sparse-checkout: |
+            _backend/AgentFrameworkService
+            _backend/AgentFrameworkService.Tests
+      - name: Check a new game against the exact evaluated PostgreSQL round
+        run: |
+          npm ci --prefix tests/postgres --ignore-scripts --no-audit --no-fund --omit=optional
+          dotnet build web-fixture/_backend/AgentFrameworkService.Tests -c Release --artifacts-path "$RUNNER_TEMP/activation-fixture"
+          python3 tests/activation_e2e.py \
+            --service-root web-fixture/_backend/AgentFrameworkService \
+            --service-tests "$RUNNER_TEMP/activation-fixture/bin/AgentFrameworkService.Tests/release/AgentFrameworkService.Tests.dll"
