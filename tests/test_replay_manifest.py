@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tuning.replay import DIMENSIONS, GENERATOR, JUDGE, SCENES_BY_LANGUAGE
-from tuning.replay_manifest import compare_actions, score_actions
+from tuning.replay_manifest import compare_actions, score_actions, screen_quality
 from tuning.rules import CLAUSES
 
 
@@ -81,3 +81,18 @@ class ManifestReplayTests(unittest.TestCase):
         self.assertEqual(report["local_judge_calls"], 5)
         self.assertEqual(report["external_model_calls"], 0)
         self.assertNotIn("Fixture conversation text", str(report))
+
+    def test_candidate_requires_complete_factual_and_quality_results_for_broader_evaluation(self):
+        quality = {"scenes": SCENES_BY_LANGUAGE["en"], "scored_scenes": {"baseline": 3, "candidate": 3},
+                   "vote_grounded": {"baseline": 3, "candidate": 3},
+                   "scores": {"baseline": dict.fromkeys(DIMENSIONS, 4), "candidate": dict.fromkeys(DIMENSIONS, 4)}}
+        self.assertEqual(screen_quality(quality)["reason"], "no_measured_quality_gain")
+        quality["scores"]["candidate"]["social_reasoning"] = 4.667
+        self.assertEqual(screen_quality(quality)["decision"], "broader_evaluation")
+        quality["scores"]["candidate"]["naturalness"] = 3
+        self.assertEqual(screen_quality(quality),
+                         {"decision": "hold", "reason": "quality_regression", "dimensions": ["naturalness"]})
+        quality["vote_grounded"]["candidate"] = 2
+        self.assertEqual(screen_quality(quality)["reason"], "vote_facts_regressed_or_unverified")
+        quality["scored_scenes"]["candidate"] = 2
+        self.assertEqual(screen_quality(quality)["reason"], "incomplete_comparison")

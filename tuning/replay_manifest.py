@@ -74,6 +74,23 @@ def compare_actions(baseline, candidate, language, evidence):
             "baseline": first, "candidate": second, "scenes": outputs}
 
 
+def screen_quality(quality):
+    """Use complete paired synthetic results to decide whether broader testing is warranted."""
+    count = len(quality["scenes"])
+    if count != 3 or any(quality["scored_scenes"][label] != count or quality["scores"][label] is None
+                         for label in ("baseline", "candidate")):
+        return {"decision": "hold", "reason": "incomplete_comparison"}
+    if quality["vote_grounded"]["candidate"] != count:
+        return {"decision": "hold", "reason": "vote_facts_regressed_or_unverified"}
+    baseline, candidate = (quality["scores"][label] for label in ("baseline", "candidate"))
+    regressed = [axis for axis in DIMENSIONS if candidate[axis] < baseline[axis]]
+    if regressed:
+        return {"decision": "hold", "reason": "quality_regression", "dimensions": regressed}
+    if not any(candidate[axis] > baseline[axis] for axis in DIMENSIONS):
+        return {"decision": "hold", "reason": "no_measured_quality_gain"}
+    return {"decision": "broader_evaluation", "reason": "synthetic_screen_passed"}
+
+
 def score_actions(baseline, candidate, language, benchmark_root, port):
     os.environ["NO_PROXY"] = "127.0.0.1,localhost"
     url = f"http://127.0.0.1:{port}"
@@ -122,13 +139,14 @@ def score_actions(baseline, candidate, language, benchmark_root, port):
         counts[label] = len(scored)
         means[label] = ({axis: round(mean(row[axis] for row in scored), 3) for axis in DIMENSIONS}
                         if len(scored) == len(fixtures) else None)
-    return {"scope": "three_synthetic_scenes", "benchmark_revision": BENCHMARK_REVISION,
+    report = {"scope": "three_synthetic_scenes", "benchmark_revision": BENCHMARK_REVISION,
             "benchmark_sha256": benchmark_digest, "models": {model: installed[model] for model in (GENERATOR, JUDGE)},
             "local_generation_calls": len(fixtures) * len(packs),
             "local_judge_calls": sum(answer is not None for pair in answers.values() for answer in pair.values()),
             "external_model_calls": 0, "scenes": results, "scores": means, "scored_scenes": counts,
             "vote_grounded": {label: sum(pair[label]["vote_grounded"] is True for pair in results.values())
                               for label in packs}}
+    return {**report, "screening": screen_quality(report)}
 
 
 def main():
