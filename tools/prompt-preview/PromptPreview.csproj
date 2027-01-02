@@ -11,6 +11,8 @@
     <Using Include="Microsoft.Extensions.Logging" />
     <Compile Include="$(MafiaSourceRoot)/AgentFrameworkService/Contracts.cs" Link="Contracts.cs" />
     <Compile Include="$(MafiaSourceRoot)/AgentFrameworkService/JsonDefaults.cs" Link="JsonDefaults.cs" />
+    <Compile Include="$(MafiaSourceRoot)/AgentFrameworkService/AssessmentBoard.cs" Link="AssessmentBoard.cs" />
+    <Compile Include="$(MafiaSourceRoot)/AgentFrameworkService/PromptFactory.cs" Link="PromptFactory.cs" />
     <Compile Include="$(MafiaSourceRoot)/AgentFrameworkService/PromptDefaultCatalog.cs" Link="PromptDefaultCatalog.cs" />
     <Compile Include="$(MafiaSourceRoot)/AgentFrameworkService/PublishedPromptCatalog.cs" Link="PublishedPromptCatalog.cs" />
   </ItemGroup>

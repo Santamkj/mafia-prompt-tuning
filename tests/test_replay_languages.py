@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
-from tuning.replay import DIMENSIONS, EXPECTED_FACTS, contextual_reply, grade, render_scenes
+from tuning.replay import DIMENSIONS, EXPECTED_FACTS, contextual_reply, generate, grade, render_scenes
 
 
 class ReplayLanguageTests(TestCase):
@@ -41,6 +41,34 @@ class ReplayLanguageTests(TestCase):
         }
         score = grade(pinned, "fixture", "candidate", 3, "I abstained.", "Abstained", "Did you vote?", "en")
         self.assertEqual(score["ratings"], {axis: 3 for axis in DIMENSIONS})
+
+    def test_ballot_grading_preserves_quality_scores_and_marks_unresolved_votes(self):
+        for value, expected in ((True, True), (False, False), ("true", None), (None, None)):
+            with self.subTest(grade=value):
+                def response(_url, _name, prompt, _timeout):
+                    self.assertIn("A fixture benchmark rubric.", prompt)
+                    self.assertIn("JSON boolean named vote_grounded", prompt)
+                    return dict.fromkeys(DIMENSIONS, 3) | {"vote_grounded": value}
+
+                pinned = {"ollama_prompt": lambda *_: "A fixture benchmark rubric.",
+                          "request_ollama": response, "clamp_rating": lambda score: score}
+                result = grade(pinned, "fixture", "sample", 3, "I abstained.", "Abstained", "Did you vote?",
+                               check_ballot=True)
+                self.assertEqual(result["vote_grounded"], expected)
+                self.assertEqual(result["ratings"], dict.fromkeys(DIMENSIONS, 3))
+
+    @patch("tuning.replay.ollama_json")
+    def test_participant_reply_uses_the_same_fields_as_the_game(self, local_request):
+        local_request.return_value = {
+            "message": {"content": '{"dialogue_content":"I abstained.","continue_dialogue":false}'},
+            "prompt_eval_count": 1, "eval_count": 1,
+        }
+        reply = generate("fixture", "fixture", "fixture", True, participant_reply=True)
+        self.assertEqual(reply["text"], "I abstained.")
+        self.assertEqual(local_request.call_args.args[2]["format"]["required"],
+                         ["dialogue_content", "continue_dialogue"])
+        with self.assertRaisesRegex(ValueError, "usable dialogue"):
+            generate("fixture", "fixture", "fixture", True)
 
     def test_contextual_selection_cannot_change_the_vote_record_or_add_model_text(self):
         scene = {"guardedReply": "I abstained.", "fact": {"status": "abstained"},

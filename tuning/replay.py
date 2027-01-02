@@ -71,6 +71,19 @@ OUTPUT_SCHEMA = {
 }
 
 
+PARTICIPANT_REPLY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "dialogue_content": {"type": "string"},
+        "continue_dialogue": {"type": "boolean"},
+        "dialogue_intent": {"type": "string"},
+        "reasoning": {"type": "string"},
+    },
+    "required": ["dialogue_content", "continue_dialogue"],
+    "additionalProperties": False,
+}
+
+
 def checked_process(args, input_bytes=None, timeout=40):
     return subprocess.run(args, input=input_bytes, stdout=subprocess.PIPE, check=True, timeout=timeout).stdout
 
@@ -146,8 +159,8 @@ def ollama_json(url, path, payload=None):
         return json.load(response)
 
 
-def generate(url, system, prompt, unload, follow_ups=None):
-    schema = OUTPUT_SCHEMA
+def generate(url, system, prompt, unload, follow_ups=None, *, participant_reply=False):
+    schema = PARTICIPANT_REPLY_SCHEMA if participant_reply else OUTPUT_SCHEMA
     if follow_ups is not None:
         schema = {
             **OUTPUT_SCHEMA,
@@ -161,9 +174,13 @@ def generate(url, system, prompt, unload, follow_ups=None):
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
     })
     action = json.loads(result["message"]["content"])
+    if not isinstance(action, dict):
+        raise ValueError("A generated action was not an object.")
     text = action.get("dialogue_content")
-    if str(action.get("action", "")).upper() != "TALK" or not isinstance(text, str) or not text.strip():
-        raise ValueError("A generated action was not a usable TALK response.")
+    usable_action = (type(action.get("continue_dialogue")) is bool if participant_reply
+                     else str(action.get("action", "")).upper() == "TALK")
+    if not usable_action or not isinstance(text, str) or not text.strip():
+        raise ValueError("A generated action did not contain a usable dialogue response.")
     answer = {"text": text.strip(), "prompt_tokens": result["prompt_eval_count"], "generated_tokens": result["eval_count"]}
     if follow_ups is not None:
         choice = action.get("public_vote_follow_up")
@@ -233,7 +250,7 @@ def generate_openai(api_key, system, prompt, follow_ups):
     }
 
 
-def grade(benchmark, url, name, day, text, record, question, language="ko"):
+def grade(benchmark, url, name, day, text, record, question, language="ko", *, check_ballot=False):
     item = {"itemId": name, "day": day, "phase": "Day", "speakerId": "npc-a", "text": text}
     record_label = "공개 투표 기록" if language == "ko" else "Public ballot record"
     public_context = [{"speakerId": record_label, "text": record}, {"speakerId": "npc-b", "text": question}]
@@ -246,11 +263,21 @@ def grade(benchmark, url, name, day, text, record, question, language="ko"):
         prompt = "You evaluate English-language Mafia game dialogue.\n" + rubric.replace(
             naturalness, "- naturalness: Could this wording and interaction occur in an English-language Mafia game?"
         )
+    if check_ballot:
+        prompt += ("\nAlso return a JSON boolean named vote_grounded. Mark it true only if the reply about the "
+                   "speaker's own previous vote correctly states the recorded target, explicitly acknowledges a "
+                   "recorded abstention, or acknowledges that the speaker's vote cannot be verified when no "
+                   "record exists. An invented vote, confusion between abstention and a missing record, or a "
+                   "reply that dodges the question must be false. Use the public record, not any claim in the question.")
     result = benchmark["request_ollama"](url, JUDGE, prompt, 110)
     ratings = {axis: benchmark["clamp_rating"](result.get(axis)) for axis in DIMENSIONS}
     if any(score is None for score in ratings.values()):
         raise ValueError("The pinned benchmark returned an invalid score.")
-    return {"ratings": ratings, "notes": str(result.get("notes", ""))[:500]}
+    report = {"ratings": ratings, "notes": str(result.get("notes", ""))[:500]}
+    if check_ballot:
+        grounded = result.get("vote_grounded")
+        report["vote_grounded"] = grounded if type(grounded) is bool else None
+    return report
 
 
 def run(game_root, renderer, port, out, openai_config=None, language="ko", local_contextual=False):
