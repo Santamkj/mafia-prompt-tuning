@@ -48,7 +48,8 @@ def prove_publication(root, baseline, proposed, language, version, fingerprint, 
         raise ValueError("The publishing branch changed during the new game check.")
 
     return {"repository": REPOSITORY, "ref": REF, "main_commit": main, "release_commit": proposed,
-            "operation": "rollback" if restore_from is not None else "release", "session": session}
+            "operation": "rollback" if restore_from is not None else "release",
+            "base_version": change["base_version"], "session": session}
 
 
 def main():

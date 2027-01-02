@@ -93,6 +93,12 @@ PR 검사에서는 `python -m tuning.git_release --repository <체크아웃> --b
 
 `--restore-from`으로 실행한 결과는 `operation: rollback`으로 표시합니다. 운영 워커는 승인 상태와 버전·지문을 보관한 회차에서 현재 `release` 확인을 얻었을 때만 그 회차의 Clear를 시도합니다. 이 명령은 큐 변경이나 권한 부여 없이 공개 읽기와 무료 검증용 세션만 사용합니다.
 
+비공개 큐에서 사용하는 연결은 `sql/005-bind-release-activation.sql`과 `python -m tuning.round_activation --repository <웹-게시-저장소-체크아웃>`에 있습니다. 앞선 비공개 큐 마이그레이션 001~004를 적용한 데이터베이스가 필요합니다. 운영용 계정은 공개 워크플로와 분리하고, 비공개 실행 환경의 `MAFIA_TUNING_DATABASE_URL`과 Psycopg, 서버 이름과 인증서를 검증할 수 있는 TLS 신뢰 설정을 사용합니다. 대상 회차 UUID는 표준 입력으로 읽고 결과에는 상태만 출력합니다.
+
+발행 역할에는 `record_bound_publication`과 `cancel_bound_publication` 실행 권한을, 적용 확인 역할에는 `read_bound_publication`과 `confirm_bound_publication` 실행 권한을 부여합니다. 각 역할에 스키마 사용 권한을 부여하며 큐 테이블 직접 조회·수정은 관리자 권한으로 분리합니다. 발행 기록에는 평가한 기본 버전·지문과 후보 버전·지문, 발행 커밋과 부모를 묶습니다. 같은 발행 커밋을 다른 회차가 재사용하지 못하도록 회차 정리 후에도 공개 커밋 ID만 보관합니다. 적용 확인을 기다리는 발행을 자동으로 되돌릴 때는 Git 변경 전에 `cancel_bound_publication`으로 해당 건을 취소합니다. 적용 확인이 진행 중이었더라도 최종 거래에서 취소 또는 만료된 회차는 지울 수 없으며, 남은 기록은 다음 평가에 다시 쓸 수 있습니다.
+
+`tests/round_activation.sql`은 빈 로컬 PostgreSQL에 001~005를 적용한 상태에서 합성 회차로 실행하는 검사입니다. 발행 역할과 적용 확인 역할의 권한, 발행 커밋 불일치, 롤백·동의 철회·만료, 해당 회차만 Clear하는 동작을 확인한 뒤 합성 변경을 되돌립니다.
+
 
 ### 발행 후보의 실제 대화 입력 비교
 
