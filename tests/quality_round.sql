@@ -1,5 +1,7 @@
 BEGIN;
 
+SELECT mafia_queue.run_queue_retention();
+
 CREATE ROLE fixture_quality_worker;
 CREATE ROLE fixture_quality_approver;
 CREATE ROLE fixture_quality_publisher;

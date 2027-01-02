@@ -11,8 +11,9 @@ const migrations = [
   "006-lease-scored-round.sql",
   "007-approve-quality-candidate.sql",
   "008-read-quality-release.sql",
+  "009-sweep-queue-retention.sql",
 ];
-const fixtures = ["free_budget.sql", "round_activation.sql", "quality_round.sql"];
+const fixtures = ["free_budget.sql", "round_activation.sql", "quality_round.sql", "queue_retention.sql"];
 const db = new PGlite();
 try {
   for (const file of [
