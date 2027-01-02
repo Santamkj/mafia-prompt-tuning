@@ -27,6 +27,22 @@ python -m tuning --fixture fixtures/logs.json --baseline fixtures/defaults.ko.js
 
 이 경로는 고정 합성 점수를 재생합니다. 기존 벤치마크 실행, 실제 응답의 품질 비교, 자동 병합과 배포는 별도의 검증 단계입니다.
 
+## 내보낸 대화의 비공개 로컬 평가
+
+평가 제출에 동의한 게임의 대화 NDJSON을 운영자 PC의 임시 폴더에서 읽습니다. 게임 한 판에서 공개 NPC 대화 한 건과 같은 일차의 앞선 대화 최대 다섯 건을 표본으로 뽑습니다. 참가자 발언, 식별 가능한 참가자 대화, 프롬프트 원문은 평가 요청에서 제외합니다. 기존 벤치마크의 네 가지 항목을 평가용 로컬 Ollama 모델로 채점하고, 결과에는 가명화한 게임·표본 ID와 점수만 남깁니다. 입력은 최대 1MB, 한 번에 최대 12판이며, 순차 호출은 120초 이내에서 시작합니다.
+
+평가 전에 Ollama를 `OLLAMA_NO_CLOUD=1`로 실행하고 설치한 `llama3.1:latest`의 전체 지문을 `/api/tags`에서 확인합니다. 원본 게임 체크아웃은 고정 벤치마크 커밋을 읽는 데 사용합니다. 일반 웹 요청의 투표 평가 제출에는 대화가 포함되지 않으므로, 이 경로에서는 별도 동의를 받은 로컬 내보내기 파일이 필요합니다.
+
+```powershell
+python -m tuning.local_quality score --export "$env:TEMP/baseline.ndjson" --out "$env:TEMP/baseline-scores.json" `
+  --game-root $gameProject --language ko --group day --default-version <버전> --fingerprint <지문> `
+  --game-model <게임에-쓴-모델> --ruleset <룰셋-버전> --judge-digest <로컬-평가-모델-지문> --sequence 1
+python -m tuning.local_quality compare --language ko --baseline "$env:TEMP/baseline-scores.json" `
+  --previous "$env:TEMP/previous-scores.json" --current "$env:TEMP/current-scores.json"
+```
+
+비교에는 기준 회차와 연속 두 회차가 필요합니다. 게임을 중복 사용할 수 없고, 언어·페이즈·게임 모델·룰셋·프롬프트 버전과 지문·평가 모델이 같아야 합니다. 한 회차당 완주 채점 10판과 95% 유효 점수를 기준으로 피드백 여부를 판단합니다. 실험 팩은 `--source experiment --default-fingerprint <기본-팩-지문>`으로 분리해 평가합니다. 이 명령의 결과는 평가 판단까지이며 운영 프롬프트 발행과 큐 정리는 별도 검증을 거칩니다.
+
 ## 로컬 모델로 후보 응답 비교
 
 Python에 PyYAML이 설치되어 있어야 하고, .NET 10 SDK와 원본 게임의 체크아웃이 필요합니다. 원본 저장소에서 실제 `PromptFactory`와 고정 커밋의 벤치마크 채점기를 읽습니다. 로컬 Ollama에 `qwen2.5:latest`와 `llama3.1:latest`가 있어야 합니다.

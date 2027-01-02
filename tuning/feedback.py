@@ -24,20 +24,24 @@ def _fixture_id(value):
     return isinstance(value, str) and re.fullmatch(r"fixture-[a-zA-Z0-9_-]{1,56}", value) is not None
 
 
-def _score_game(game, cohort):
+def _private_id(value):
+    return isinstance(value, str) and re.fullmatch(r"journal-(?:round-)?[a-f0-9]{24}(?:-entry-[1-9][0-9]{0,3})?", value) is not None
+
+
+def _score_game(game, cohort, valid_id, annotator):
     _shape(game, {"game_id", "complete", "expected_items", "annotation"}, "game")
     game_id = game["game_id"]
     expected = game["expected_items"]
-    if (not _fixture_id(game_id) or type(game["complete"]) is not bool
+    if (not valid_id(game_id) or type(game["complete"]) is not bool
             or not isinstance(expected, list) or not 1 <= len(expected) <= 64
-            or any(not _fixture_id(item) for item in expected) or len(set(expected)) != len(expected)):
+            or any(not valid_id(item) for item in expected) or len(set(expected)) != len(expected)):
         raise ValueError("Invalid game or expected item IDs.")
 
     sheet = game["annotation"]
     _shape(sheet, {"schema_version", "source_evaluation_set_id", "annotator_type",
                    "annotator_id", "items"}, "score sheet")
     if (sheet["schema_version"] != "1.0" or sheet["source_evaluation_set_id"] != game_id
-            or sheet["annotator_type"] != "synthetic" or sheet["annotator_id"] != cohort["grader_id"]
+            or sheet["annotator_type"] != annotator or sheet["annotator_id"] != cohort["grader_id"]
             or not isinstance(sheet["items"], list) or len(sheet["items"]) > len(expected)):
         raise ValueError("Invalid synthetic score sheet identity or item count.")
 
@@ -46,7 +50,7 @@ def _score_game(game, cohort):
     for item in sheet["items"]:
         _shape(item, {"item_id", "phase", "ratings", "error"}, "score item")
         item_id = item["item_id"]
-        if (not _fixture_id(item_id) or item_id not in remaining
+        if (not valid_id(item_id) or item_id not in remaining
                 or not isinstance(item["phase"], str) or item["phase"].lower() != cohort["phase"]
                 or not isinstance(item["error"], str)):
             raise ValueError("Unknown, repeated or mismatched score item.")
@@ -58,22 +62,32 @@ def _score_game(game, cohort):
     return len(expected), valid
 
 
-def _score_round(score_round, language, seen_games):
+def _score_round(score_round, language, seen_games, *, local):
     _shape(score_round, {"round_id", "sequence", "cohort", "games"}, "round")
     cohort = score_round["cohort"]
-    _shape(cohort, COHORT_FIELDS, "cohort")
+    _shape(cohort, COHORT_FIELDS | ({"default_fingerprint", "effective_fingerprint", "source"} if local else set()),
+           "cohort")
+    valid_id, annotator = (_private_id, "local_ollama") if local else (_fixture_id, "synthetic")
     games = score_round["games"]
     sequence = score_round["sequence"]
-    if (not _fixture_id(score_round["round_id"]) or type(sequence) is not int or sequence < 1
+    if (not valid_id(score_round["round_id"]) or type(sequence) is not int or sequence < 1
             or any(not isinstance(value, str) or not value or len(value) > 100 for value in cohort.values())
             or cohort["language"] != language or cohort["phase"] not in ("day", "meeting")
             or not isinstance(games, list) or len(games) > 32):
         raise ValueError("Invalid round sequence, cohort or game count.")
+    if local and (
+        any(not re.fullmatch(r"v1-[a-f0-9]{64}", cohort[key]) for key in ("default_fingerprint", "effective_fingerprint"))
+        or not re.fullmatch(r"[a-f0-9]{64}", cohort["grader_id"])
+        or cohort["rubric_version"] != BENCHMARK_REVISION
+        or cohort["source"] not in ("default", "experiment")
+        or (cohort["source"] == "default") != (cohort["default_fingerprint"] == cohort["effective_fingerprint"])
+    ):
+        raise ValueError("Invalid private evaluation provenance.")
 
     expected = scored = completed = 0
     game_scores = []
     for game in games:
-        item_count, ratings = _score_game(game, cohort)
+        item_count, ratings = _score_game(game, cohort, valid_id, annotator)
         if game["game_id"] in seen_games:
             raise ValueError("A game cannot appear in more than one score sample.")
         seen_games.add(game["game_id"])
@@ -117,10 +131,18 @@ def evaluate_feedback(scorecard, language):
     _shape(scorecard, {"synthetic", "benchmark_revision", "rounds"}, "scorecard")
     if scorecard["synthetic"] is not True or scorecard["benchmark_revision"] != BENCHMARK_REVISION:
         raise ValueError("Only fixtures for the pinned synthetic score contract are accepted.")
-    rounds = scorecard["rounds"]
+    return _compare(scorecard["rounds"], language, local=False)
+
+
+def evaluate_local_feedback(rounds, language):
+    """Compare private, score-only samples from the pinned local judge."""
+    return _compare(rounds, language, local=True)
+
+
+def _compare(rounds, language, *, local):
     _shape(rounds, set(ROUND_NAMES), "rounds")
     seen_games = set()
-    metrics = {name: _score_round(rounds[name], language, seen_games) for name in ROUND_NAMES}
+    metrics = {name: _score_round(rounds[name], language, seen_games, local=local) for name in ROUND_NAMES}
     baseline, previous, current = (rounds[name] for name in ROUND_NAMES)
     if len({item["round_id"] for item in rounds.values()}) != len(ROUND_NAMES):
         raise ValueError("Score rounds must have distinct IDs.")
@@ -145,11 +167,15 @@ def evaluate_feedback(scorecard, language):
         for key in ("mean", "low_score_rate"):
             item[key] = {name: _number(value) for name, value in item[key].items()}
     result.update(
-        evaluation="synthetic_score_replay",
+        evaluation="private_local_scores" if local else "synthetic_score_replay",
         benchmark_revision=BENCHMARK_REVISION,
         language=language,
         phase=current["cohort"]["phase"],
         decision_dimensions=dimensions,
         rounds=metrics,
     )
+    if local:
+        result["prompt_source"] = current["cohort"]["source"]
+        for row in metrics.values():
+            del row["round_id"]
     return result
