@@ -1,10 +1,12 @@
 # Mafia Prompt Tuning
 
-Mafia Simulation용 공개 합성 검증 저장소입니다. 합성 사이클은 Python 표준 라이브러리만 사용합니다. 방문자의 로그와 실험 프롬프트, 운영 키는 별도 비공개 시스템에서 관리합니다.
+Mafia Simulation용 공개 합성 검증 저장소입니다. 합성 프롬프트 후보 생성은 Python 표준 라이브러리로 실행하고 데이터베이스 검증에는 메모리 PostgreSQL을 사용합니다. 방문자의 로그와 실험 프롬프트, 운영 키는 별도 비공개 시스템에서 관리합니다.
 
 ```sh
 python -m unittest discover -s tests -v
 python -m tuning --fixture fixtures/logs.json --baseline fixtures/defaults.ko.json --language ko --out out
+npm ci --prefix tests/postgres --ignore-scripts --no-audit --no-fund --omit=optional
+npm test --prefix tests/postgres
 ```
 
 - Unity 실행 없이 동작합니다. 실제 모델이나 외부 데이터베이스 접속은 하지 않습니다.
@@ -13,7 +15,7 @@ python -m tuning --fixture fixtures/logs.json --baseline fixtures/defaults.ko.js
 - 같은 게임의 이전 확정 투표 기록과 NPC가 이후에 말한 자기 투표를 비교합니다. 불일치가 두 판 이상에서 발견되면 허용된 대화 프롬프트 필드 한 개의 수정 후보를 만듭니다. 형식과 변경 범위를 검사하지만 모델의 자연스러움 개선은 측정하지 않습니다.
 - 결과 파일은 로컬 또는 러너 임시 폴더에만 생성됩니다. 기준 파일이나 게임 저장소를 수정하지 않고, 테스트 후보는 활성화 대기 상태로 남습니다.
 
-공개 저장소의 **Synthetic tuning cycle**은 관련 코드나 합성 자료가 main에 반영될 때와 매주 월요일 오전 10시 17분(한국 시간)에 실행됩니다. main에서 수동 실행도 가능합니다. 한국어와 영어 후보를 각각 만들며, 새 합성 세션이 후보를 받아야 해당 언어의 평가 회차만 Clear되는지 검증합니다. 작업 요약에는 합성 검증 결과만 남깁니다. 워크플로에 부여한 권한은 저장소 읽기입니다.
+공개 저장소의 **Synthetic tuning cycle**은 관련 코드·합성 자료·SQL이 main에 반영될 때와 매주 월요일 오전 10시 17분(한국 시간)에 실행됩니다. main에서 수동 실행도 가능합니다. 한국어와 영어 후보를 각각 만들며, 새 합성 세션이 후보를 받아야 해당 언어의 평가 회차만 Clear되는지 검증합니다. 별도 메모리 PostgreSQL에 현재 SQL 전체를 처음부터 적용해 동의 철회, 무료 사용량 제한, 발행 승인과 Clear 범위도 검사합니다. 작업 요약에는 합성 검증 결과만 남깁니다. 워크플로에 부여한 권한은 저장소 읽기입니다.
 
 ## 합성 평가 점수 재생
 
@@ -122,7 +124,7 @@ PR 검사에서는 `python -m tuning.git_release --repository <체크아웃> --b
 
 `--restore-from`으로 실행한 결과는 `operation: rollback`으로 표시합니다. 운영 워커는 승인 상태와 버전·지문을 보관한 회차에서 현재 `release` 확인을 얻었을 때만 그 회차의 Clear를 시도합니다. 이 명령은 큐 변경이나 권한 부여 없이 공개 읽기와 무료 검증용 세션만 사용합니다.
 
-비공개 큐에서 사용하는 연결은 `sql/005-bind-release-activation.sql`과 `python -m tuning.round_activation --repository <웹-게시-저장소-체크아웃>`에 있습니다. 앞선 비공개 큐 마이그레이션 001~004를 적용한 데이터베이스가 필요합니다. 운영용 계정은 공개 워크플로와 분리하고, 비공개 실행 환경의 `MAFIA_TUNING_DATABASE_URL`과 Psycopg, 서버 이름과 인증서를 검증할 수 있는 TLS 신뢰 설정을 사용합니다. 대상 회차 UUID는 표준 입력으로 읽고 결과에는 상태만 출력합니다.
+비공개 큐에서 사용하는 연결은 `sql/005-bind-release-activation.sql`과 `python -m tuning.round_activation --repository <웹-게시-저장소-체크아웃>`에 있습니다. 새 데이터베이스에는 이 저장소의 `sql/` 아래 마이그레이션을 번호순으로 적용합니다. 이미 사용 중인 데이터베이스에는 적용 이력을 확인한 뒤 다음 번호부터 승인된 관리자 계정으로 적용합니다. 운영용 계정은 공개 워크플로와 분리하고, 비공개 실행 환경의 `MAFIA_TUNING_DATABASE_URL`과 Psycopg, 서버 이름과 인증서를 검증할 수 있는 TLS 신뢰 설정을 사용합니다. 대상 회차 UUID는 표준 입력으로 읽고 결과에는 상태만 출력합니다.
 
 발행 역할에는 `record_bound_publication`과 `cancel_bound_publication` 실행 권한을, 적용 확인 역할에는 `read_bound_publication`과 `confirm_bound_publication` 실행 권한을 부여합니다. 각 역할에 스키마 사용 권한을 부여하며 큐 테이블 직접 조회·수정은 관리자 권한으로 분리합니다. 발행 기록에는 평가한 기본 버전·지문과 후보 버전·지문, 발행 커밋과 부모를 묶습니다. 같은 발행 커밋을 다른 회차가 재사용하지 못하도록 회차 정리 후에도 공개 커밋 ID만 보관합니다. 적용 확인을 기다리는 발행을 자동으로 되돌릴 때는 Git 변경 전에 `cancel_bound_publication`으로 해당 건을 취소합니다. 적용 확인이 진행 중이었더라도 최종 거래에서 취소 또는 만료된 회차는 지울 수 없으며, 남은 기록은 다음 평가에 다시 쓸 수 있습니다.
 

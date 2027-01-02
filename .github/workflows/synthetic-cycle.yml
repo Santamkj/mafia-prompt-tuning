@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/synthetic-cycle.yml"
       - "fixtures/**"
+      - "sql/**"
       - "tests/**"
       - "tuning/**"
   schedule:
@@ -43,6 +44,10 @@ jobs:
         run: exit 1
       - name: Test quotas and candidate guard
         run: python3 -m unittest discover -s tests -v
+      - name: Verify the complete PostgreSQL schema with synthetic records
+        run: |
+          npm ci --prefix tests/postgres --ignore-scripts --no-audit --no-fund --omit=optional
+          npm test --prefix tests/postgres
       - name: Generate Korean and English synthetic candidates
         run: |
           for language in ko en; do
